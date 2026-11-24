@@ -102,3 +102,16 @@ On Android TV, several fast right-button skips past the buffered part of a conve
 model: opus
 effort: high
 The code change is small, but the order of parallel loads is easy to get wrong, and the proof needs careful tests on the TV.
+
+## User decisions
+
+The user took these decisions in Dispatch on 2026-11-24 20:12. Each replaces the Default, HOLD and Other options of the decision with the same number.
+
+1. After fast skips far ahead, when should the TV start loading the new spot?: Wait about half a second after your last press, then load once
+2. Should this task also fix Windows and the LG TV app?: Only the Android TV app now; check the others in a new ticket
+
+## Checks chosen
+
+The user chose these checks in Dispatch on 2026-11-24 19:12 UTC. The work run runs each checked one with the command as written here, and names that exact command in Verification.
+
+- [x] android/gradle tests — `gradle -p android test`
