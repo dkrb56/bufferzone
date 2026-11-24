@@ -105,6 +105,10 @@
       this.epsBtn = pbtn('list-video', 'Episodes', (e) => this.togglePop('episodes', e));
       this.fsBtn = pbtn('maximize', 'Fullscreen (F)', () => sofa.fullscreen());
       this.pop = h('div.p-pop');
+      // Slim time bar while a held left/right skips with hidden controls (TV); not focusable.
+      this.holdTime = h('div.hold-time');
+      this.holdFill = h('div.hold-fill');
+      this.holdBar = h('div.hold-bar', this.holdTime, h('div.hold-track', this.holdFill));
 
       this.controls = h('div.p-controls',
         h('div.p-top',
@@ -131,7 +135,7 @@
         )
       );
 
-      this.root.append(this.video, this.subEl, this.spinner, this.errorBox, this.skipBtn, this.nextCard, this.controls, this.pop);
+      this.root.append(this.video, this.subEl, this.spinner, this.errorBox, this.skipBtn, this.nextCard, this.controls, this.pop, this.holdBar);
       this.overlay = new Subtitles.SubtitleOverlay(this.subEl, () => this.time());
       this.stats = new PlayerStats(this);
 
@@ -151,6 +155,7 @@
 
       this.root.addEventListener('mousemove', () => this.poke());
       document.addEventListener('keydown', (e) => this.onKey(e));
+      document.addEventListener('keyup', (e) => { if (this.hold && e.key === this.hold.key) this.endHold(); });
       document.addEventListener('click', (e) => {
         if (!this.pop.contains(e.target) && !e.target.closest('[data-pop]')) this.closePop();
       });
@@ -574,6 +579,11 @@
       // Pending async work (e.g. loadSidecarSub) compares session ids; clearing it makes that work stop.
       this.transcodeSession = null;
       this.overlay?.stop();
+      clearTimeout(this.holdTimer);
+      clearTimeout(this.holdBarTimer);
+      this.hold = null;
+      this.holdTarget = null;
+      this.holdBar.classList.remove('on');
       this.forceHls = false;
       this.burnSubs = false;
     }
@@ -610,6 +620,49 @@
     }
 
     seekBy(sec) { this.seekTo(this.time() + sec); }
+
+    // Left/right keys: a press skips the step from the settings; a held key skips again at most every 0.2 s,
+    // ×2 after 2 s, ×4 after 4 s, ×8 after 6 s. A converted stream restarts at each seek, so there the
+    // target waits in holdTarget and the seek happens once, at the release (keyup, or 1 s without a keydown).
+    holdSkip(e, dir) {
+      const now = e.timeStamp, h = this.hold;
+      const base = dir > 0 ? this.skipForward : this.skipBack;
+      let step = base, repeat = false;
+      if (!h || h.key !== e.key || now - h.last > 1000) {
+        this.hold = { key: e.key, down: now, last: now, step: now };
+      } else {
+        h.last = now;
+        if (now - h.step >= 200) {
+          h.step = now;
+          const held = now - h.down;
+          step = base * (held < 2000 ? 1 : held < 4000 ? 2 : held < 6000 ? 4 : 8);
+          repeat = true;
+        } else step = 0;
+      }
+      clearTimeout(this.holdTimer);
+      this.holdTimer = setTimeout(() => this.endHold(), 1000);
+      if (!step) return;
+      const t = Math.max(0, Math.min(this.duration - 1, (this.holdTarget ?? this.time()) + dir * step));
+      if (this.mode === 'hls') this.holdTarget = t; else this.seekTo(t);
+      // A TV keeps the controls hidden while seeking; the slim bar shows where a hold is.
+      if (repeat && sofa.tv && !this.root.classList.contains('show-ui')) {
+        this.holdBar.classList.add('on');
+        clearTimeout(this.holdBarTimer);
+        this.holdBarTimer = setTimeout(() => this.holdBar.classList.remove('on'), 2000);
+      }
+      this.updateUi();
+    }
+
+    endHold() {
+      clearTimeout(this.holdTimer);
+      this.hold = null;
+      if (this.holdTarget == null) return;
+      const t = this.holdTarget;
+      this.holdTarget = null;
+      this.seekTo(t);
+      this.updateUi();
+    }
+
     get skipBack() { return this.settings.skipBack || 10; }
     get skipForward() { return this.settings.skipForward || 30; }
 
@@ -928,7 +981,8 @@
 
     // ---------- UI ----------
     updateUi() {
-      const t = this.time();
+      // During a hold on a converted stream, show the target, not the old position.
+      const t = this.holdTarget ?? this.time();
       const d = this.duration || 1;
       // Icons are rebuilt only when their state changes.
       const state = `${this.video.paused}|${this.video.muted || this.video.volume === 0}|${this.mode}|${this.quality}|${this.settings.audioBoost}`;
@@ -946,6 +1000,8 @@
       this.timeEl.textContent = `${fmtTime(t)} / ${fmtTime(d)}`;
       this.seekFill.style.width = `${(t / d) * 100}%`;
       this.seekThumb.style.left = `${(t / d) * 100}%`;
+      this.holdTime.textContent = this.timeEl.textContent;
+      this.holdFill.style.width = this.seekFill.style.width;
       const b = this.video.buffered;
       this.seekBuf.style.width = b.length ? `${(b.end(b.length - 1) / d) * 100}%` : '0';
       this.ccBtn.classList.toggle('on', this.subId != null);
@@ -975,7 +1031,7 @@
       }
       const map = {
         ' ': () => this.togglePlay(), k: () => this.togglePlay(),
-        arrowleft: () => this.seekBy(-this.skipBack), arrowright: () => this.seekBy(this.skipForward),
+        arrowleft: () => this.holdSkip(e, -1), arrowright: () => this.holdSkip(e, 1),
         arrowup: () => { this.video.volume = Math.min(1, this.video.volume + 0.05); },
         arrowdown: () => { this.video.volume = Math.max(0, this.video.volume - 0.05); },
         f: () => sofa.fullscreen(), m: () => { this.video.muted = !this.video.muted; },
