@@ -101,3 +101,9 @@ None.
 model: opus
 effort: high
 The code is small, but the tests need a CDP script that holds keys with real timing, and the webOS build must run in a browser.
+
+## Checks chosen
+
+The user chose these checks in Dispatch on 2026-11-24 19:55 UTC. The work run runs each checked one with the command as written here, and names that exact command in Verification.
+
+- [ ] android/gradle tests
