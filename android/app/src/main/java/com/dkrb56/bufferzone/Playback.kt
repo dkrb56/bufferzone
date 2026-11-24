@@ -46,6 +46,9 @@ val QUALITY = listOf(
 
 private val DIRECT_CONTAINERS = setOf("mkv", "mp4", "m4v", "mov", "webm", "mpegts", "ts")
 
+/** A far HLS skip waits this long after the last press, so fast presses start one new stream. */
+private const val SEEK_WAIT_MS = 500L
+
 /**
  * One playback: Direct Play through ExoPlayer, with a converted (HLS) stream from the Plex transcoder as fallback.
  * Handles track selection, subtitles, markers, the next episode, watch tracking and keep-alive.
@@ -90,6 +93,10 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     private var forceHls = false
     private var tracksChecked = false
     private var restarts = mutableListOf<Long>()
+    // A far HLS skip: the target stays on the slider until its stream loads; each load takes a number, and only the newest one starts.
+    private var seekTarget: Double? = null
+    private var seekJob: Job? = null
+    private var loadGen = 0
 
     init {
         player.addListener(object : Player.Listener {
@@ -138,7 +145,7 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
                 if (req.subPreset) subId = req.subId?.takeIf { it != 0L }
                 leaves = emptyList(); nextEp = null
                 if (isEpisode && !tile) findNext()
-                load(req.startAt, playWhenReady = true)
+                load(req.startAt, playWhenReady = true, gen = ++loadGen)
             } catch (e: Exception) { fail(e.message ?: "Playback failed") }
         }
     }
@@ -178,12 +185,13 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     }
 
     // ---------- load ----------
-    /** [playWhenReady] false keeps a paused video paused after a reload. */
-    private suspend fun load(startAt: Double, playWhenReady: Boolean) {
+    /** [playWhenReady] false keeps a paused video paused after a reload. [gen] is from [loadGen]; a newer load stops this one. */
+    private suspend fun load(startAt: Double, playWhenReady: Boolean, gen: Int) {
         val p = part ?: return
         val m = meta ?: return
         tracksChecked = false
         runCatching { App.plex.selectStreams(p.id, audioId, subId ?: 0) }
+        if (gen != loadGen) return
         val container = (media?.container ?: "").lowercase()
         val sub = this.sub
         val externalSub = sub?.takeIf { it.key != null && it.isText }
@@ -204,9 +212,16 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
             // Embedded subtitles cannot leave the transcoder as a file here (see .claude/memory.md), so burn them in.
             val burn = sub != null && externalSub == null
             subBurned = burn
-            transcodeSession = UUID.randomUUID().toString()
+            val session = UUID.randomUUID().toString()
+            transcodeSession = session
             val params = hlsParams(startAt, if (burn) "burn" else "none")
             runCatching { App.plex.get("/video/:/transcode/universal/decision", params) }
+            if (gen != loadGen) {
+                // A newer load runs: stop the session that this load made, not the one in the field.
+                if (transcodeSession == session) transcodeSession = null
+                App.scope.launch { App.plex.stopTranscode(session) }
+                return
+            }
             val url = App.plex.url("/video/:/transcode/universal/start.m3u8", params)
             item = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).setSubtitleConfigurations(subConfigs).build()
         }
@@ -215,6 +230,7 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
             .setTrackTypeDisabled(MC.TRACK_TYPE_TEXT, sub == null || subBurned)
             .build()
         // With copyts=1 the HLS playlist covers the whole file and keeps absolute times, so both modes start at startAt.
+        if (seekJob == null) seekTarget = null
         player.setMediaItem(item, (startAt * 1000).toLong())
         player.prepare()
         player.playWhenReady = playWhenReady
@@ -297,9 +313,10 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
 
     // The user's play/pause choice survives the reload: pause() sets playWhenReady to false, and an error leaves it so.
     private suspend fun reload(t: Double) {
+        val gen = ++loadGen
         val play = player.playWhenReady
         stopTranscode()
-        load(t, play)
+        load(t, play, gen)
     }
 
     fun fail(msg: String) { error = msg; buffering = false; App.log("playback failed: $msg") }
@@ -311,10 +328,13 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
         val t = t0.coerceIn(0.0, (duration - 1).coerceAtLeast(0.0))
         if (mode == "direct") { player.seekTo((t * 1000).toLong()); position = t; return }
         // HLS: inside the buffer seek directly; outside, start a new transcode at the new position.
+        // While a far skip waits or loads, the old stream's buffer does not count, and the next press counts from the target.
         val bufferedTo = player.bufferedPosition / 1000.0
-        if (t >= position - 30 && t <= bufferedTo) { player.seekTo((t * 1000).toLong()); position = t; return }
+        if (seekTarget == null && t >= position - 30 && t <= bufferedTo) { player.seekTo((t * 1000).toLong()); position = t; return }
         position = t
-        scope.launch { reload(t) }
+        seekTarget = t
+        seekJob?.cancel()
+        seekJob = scope.launch { delay(SEEK_WAIT_MS); seekJob = null; reload(t) }
     }
 
     fun seekBy(d: Double) = seekTo(position + d)
@@ -380,7 +400,7 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
         timer = scope.launch {
             var tick = 0
             while (isActive) {
-                position = player.currentPosition / 1000.0
+                if (seekTarget == null) position = player.currentPosition / 1000.0
                 if (duration <= 0 && player.duration > 0) duration = player.duration / 1000.0
                 if (tick % 20 == 0) report(if (player.isPlaying) "playing" else "paused")
                 // Plex ends idle HLS sessions after a few minutes; a ping every 30 s keeps them.
@@ -412,6 +432,8 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     private fun stopInternal() {
         if (meta != null) report("stopped")
         timer?.cancel()
+        seekJob?.cancel(); seekJob = null; seekTarget = null
+        loadGen++
         player.stop()
         val s = transcodeSession
         transcodeSession = null
