@@ -644,38 +644,772 @@ OUTPUT:
     +        App.log("seek TMP path=reload t=$t")
     +                App.log("seekpos TMP pos=${"%.1f".format(position)} target=none")
 
-### 2. WORK — blocked
-I stopped the work at step 1. Somebody probably used the TV, and my app install stopped their video.
-Files: android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt (temporary log lines only, not committed)
-Blockers: 1. Somebody probably watched the TV, and my test stopped their video. When can I use the TV for the tests?; 2. The test plays a title and changes its watch history. Which title can I use?
+### EVIDENCE: WORK 2026-11-24T19:15:56.202Z
+COMMAND: cd /d/dev_projects/buffer-zone/android/app/src/main/java/com/dkrb56/bufferzone && sed -n 195,235p PlayerScreen.kt; grep -n "Quality\|quality" PlayerScreen.kt | head -20
+EXIT: 0
+OUTPUT:
+                        AKey.KEYCODE_DPAD_CENTER, AKey.KEYCODE_ENTER -> { if (skipTarget != null) doSkip() else { pb.togglePlay(); controls = true }; true }
+                        AKey.KEYCODE_DPAD_LEFT -> { pb.seekBy(-App.store.skipBack.toDouble()); true }
+                        AKey.KEYCODE_DPAD_RIGHT -> { pb.seekBy(App.store.skipForward.toDouble()); true }
+                        AKey.KEYCODE_DPAD_UP, AKey.KEYCODE_DPAD_DOWN -> { controls = true; true }
+                        else -> false
+                    }
+                }
+        ) {
+            AndroidView(
+                factory = { c ->
+                    PlayerView(c).apply {
+                        useController = false
+                        player = pb.player
+                        isFocusable = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setKeepContentOnPlayerReset(false)
+                        pb.applyStyle = { styleSubtitles(subtitleView) }
+    287:        "quality" -> OptionDialog("Quality", QUALITY.map { it.id to it.label }, pb.quality, { pop = null }) { pb.changeQuality(it) }
+    321:                Focusable({ onPop("quality") }, shape = RoundedCornerShape(8.dp)) { f ->
+    325:                        T(if (pb.mode == "direct") "Direct Play" else if (pb.quality == "direct") "Original" else QUALITY.firstOrNull { it.id == pb.quality }?.short ?: "Quality", 13.sp, FontWeight…
+
+### EVIDENCE: WORK 2026-11-24T19:16:01.964Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && cat > shot.sh <<'EOF'
+    #!/bin/sh
+    # usage: shot.sh name  -> screenshot scaled to 960 wide
+    adb -s 192.168.50.60:5555 exec-out screencap -p > "$1.png"
+    python -I -c "import sys;from PIL import Image;im=Image.open(sys.argv[1]+'.png');im.resize((960,540)).save(sys.argv[1]+'_s.png')" "$1" && echo "$1_s.png"
+    EOF
+    chmod +x shot.sh; adb -s 192.168.50.60:5555 shell dumpsys activity activities | grep -m1 mResumedActivity; ./shot.sh s2
+EXIT: 1
+OUTPUT:
+    Exit code 1
+        mResumedActivity: ActivityRecord{2f121f6 u0 com.dkrb56.bufferzone/.MainActivity t4033}
+    Traceback (most recent call last):
+      File "<string>", line 1, in <module>
+    ModuleNotFoundError: No module named 'PIL'
+
+### EVIDENCE: WORK 2026-11-24T19:16:06.270Z
+COMMAND: which ffmpeg magick convert 2>/dev/null; powershell -NoProfile -Command "Add-Type -AssemblyName System.Drawing; 'ok'"
+EXIT: 0
+OUTPUT:
+    /c/WINDOWS/system32/convert
+    ok
+
+### EVIDENCE: WORK 2026-11-24T19:16:11.788Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && cat > resize.ps1 <<'EOF'
+    param([string]$src, [string]$dst)
+    Add-Type -AssemblyName System.Drawing
+    $im = [System.Drawing.Image]::FromFile($src)
+    $bm = New-Object System.Drawing.Bitmap 960, 540
+    $g = [System.Drawing.Graphics]::FromImage($bm)
+    $g.DrawImage($im, 0, 0, 960, 540)
+    $bm.Save($dst, [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bm.Dispose(); $im.Dispose()
+    EOF
+    powershell -NoProfile -Command "[void][System.Management.Automation.Language.Parser]::ParseFile('$(cygpath -w $PWD/resize.ps1)',[ref]\$null,[ref]\$e); \$e.Count"
+    cat > shot.sh <<'EOF'
+    #!/bin/sh
+    adb -s 192.168.50.60:5555 exec-out screencap -p > "$1.png"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$PWD/resize.ps1")" "$(cygpath -w "$PWD/$1.png")" "$(cygpath -w "$PWD/$1_s.png")" && echo "$1_s.png"
+    EOF
+    ./shot.sh s2
+EXIT: 0
+OUTPUT:
+    [ref] cannot be applied to a variable that does not exist.
+    At line:1 char:1
+    + [void][System.Management.Automation.Language.Parser]::ParseFile('C:\U ...
+    + ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+        + CategoryInfo          : InvalidOperation: (e:VariablePath) [], RuntimeException
+        + FullyQualifiedErrorId : NonExistingVariableReference
+     
+    0
+    s2_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:16:17.343Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && pwd; powershell -NoProfile -Command "\$t=\$null;\$e=\$null;[void][System.Management.Automation.Language.Parser]::ParseFile('$(cygpath -w $PWD/resize.ps1)',[ref]\$t,[ref]\$e); 'errors: ' + \$e.Count"; ls /c/Users/dani/.claude/jobs/f0baf0ca/tmp/
+EXIT: 0
+OUTPUT:
+    /c/Users/dani/.claude/jobs/42f5d016/tmp
+    errors: 0
+    prefs-backup.xml
+    s0.png
+    s1.png
+
+### EVIDENCE: WORK 2026-11-24T19:16:22.877Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 19; sleep 1; $A 22; sleep 1; $A 23; sleep 4; ./shot.sh s3
+EXIT: 0
+OUTPUT:
+    s3_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:16:40.920Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 21; sleep 0.5; $A 21; sleep 0.5; $A 21; sleep 0.5; $A 23; sleep 3; ./shot.sh s4
+EXIT: 0
+OUTPUT:
+    s4_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:17:02.805Z
+COMMAND: cd /d/dev_projects/buffer-zone/android/app/src/main/java/com/dkrb56/bufferzone && grep -n "onDeck\|continueWatching\|Continue watching" *.kt | head
+EXIT: 0
+OUTPUT:
+    HomeScreen.kt:101:    // The first Continue watching row takes the focus, so the remote works at once.
+    HomeScreen.kt:107:        val a = App.scope.async { runCatching { App.plex.continueWatching() }.getOrDefault(emptyList()) }
+    HomeScreen.kt:108:        val b = App.scope.async { runCatching { App.plex.onDeck() }.getOrDefault(emptyList()) }
+    HomeScreen.kt:140:                    T("Continue watching", 17.sp, FontWeight.Bold)
+    Plex.kt:330:    suspend fun continueWatching(): List<Item> {
+    Plex.kt:332:            val hub = get("/hubs/home/continueWatching", mapOf("count" to 60)).arr("Hub").firstOrNull()
+    Plex.kt:335:        return onDeck()
+    Plex.kt:338:    suspend fun onDeck(): List<Item> = items(get("/library/onDeck", mapOf("X-Plex-Container-Size" to 30)))
+
+### EVIDENCE: WORK 2026-11-24T19:17:08.079Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 21; sleep 0.7; $A 20; sleep 0.5; $A 20; sleep 0.7; ./shot.sh s5
+EXIT: 0
+OUTPUT:
+    s5_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:17:18.038Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 23; sleep 5; ./shot.sh s6
+EXIT: 0
+OUTPUT:
+    s6_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:17:31.698Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 22; sleep 0.7; for i in 1 2 3 4; do $A 22; sleep 0.5; done; $A 23; sleep 4; ./shot.sh s7
+EXIT: 0
+OUTPUT:
+    s7_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:17:52.005Z
+COMMAND: cd /d/dev_projects/buffer-zone/android/app/src/main/java/com/dkrb56/bufferzone && grep -n -i "quality" DetailScreens.kt | head
+EXIT: 0
+OUTPUT:
+    68:    var quality by remember(key) { mutableStateOf(App.store.quality) }
+    71:    fun play(resume: Boolean) = App.play(item, resume, audioId = audio, subId = if (sub == -1L) null else sub, subPreset = sub != -1L, quality = quality)
+    101:                    PresetButton("Quality", QUALITY.firstOrNull { it.id == quality }?.label ?: quality, Modifier.weight(1f)) { dialog = "quality" }
+    121:        "quality" -> OptionDialog("Quality", QUALITY.map { it.id to it.label }, quality, { dialog = null }) { quality = it }
+
+### EVIDENCE: WORK 2026-11-24T19:17:56.232Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 22; sleep 0.7; ./shot.sh s8
+EXIT: 0
+OUTPUT:
+    s8_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:18:05.544Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 22; sleep 0.5; $A 22; sleep 0.5; $A 23; sleep 1.5; ./shot.sh s9
+EXIT: 0
+OUTPUT:
+    s9_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:18:20.089Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 20; sleep 0.5; $A 23; sleep 1.5; ./shot.sh s10
+EXIT: 0
+OUTPUT:
+    s10_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:18:34.740Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; for i in 1 2 3; do $A 21; sleep 0.5; done; ./shot.sh s11 >/dev/null; adb -s 192.168.50.60:5555 logcat -c; echo cleared
+EXIT: 0
+OUTPUT:
+    cleared
+
+### EVIDENCE: WORK 2026-11-24T19:18:47.503Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && adb -s 192.168.50.60:5555 shell input keyevent 23; sleep 12; adb -s 192.168.50.60:5555 logcat -d -v time -s BufferZone | tail -8; ./shot.sh s12
+EXIT: 0
+OUTPUT:
+    11-24 20:18:56.835 I/BufferZone(11178): seekpos TMP pos=6.9 target=none
+    11-24 20:18:57.337 I/BufferZone(11178): seekpos TMP pos=7.4 target=none
+    11-24 20:18:57.839 I/BufferZone(11178): seekpos TMP pos=7.9 target=none
+    11-24 20:18:58.342 I/BufferZone(11178): seekpos TMP pos=8.4 target=none
+    11-24 20:18:58.843 I/BufferZone(11178): seekpos TMP pos=8.9 target=none
+    11-24 20:18:59.345 I/BufferZone(11178): seekpos TMP pos=9.4 target=none
+    11-24 20:18:59.847 I/BufferZone(11178): seekpos TMP pos=9.9 target=none
+    11-24 20:19:00.349 I/BufferZone(11178): seekpos TMP pos=10.4 target=none
+    s12_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:19:20.111Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && cat > check.py <<'EOF'
+    # Reads a logcat file of the BufferZone tag and checks the slider positions during fast skips.
+    import sys, re, datetime
+    def ts(s): return datetime.datetime.strptime(s, '%m-%d %H:%M:%S.%f')
+    seq = []      # (time, kind, value)
+    for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+        m = re.match(r'(\d\d-\d\d \d\d:\d\d:\d\d\.\d+) .*seek TMP path=(\w+) t=([\d.]+)', line)
+        if m: seq.append((ts(m.group(1)), 'seek-' + m.group(2), float(m.group(3)))); continue
+        m = re.match(r'(\d\d-\d\d \d\d:\d\d:\d\d\.\d+) .*seekpos TMP pos=([\d.]+)', line)
+        if m: seq.append((ts(m.group(1)), 'pos', float(m.group(2))))
+    seeks = [s for s in seq if s[1].startswith('seek-')]
+    if not seeks: print('no seek lines'); sys.exit(2)
+    first, last = seeks[0], seeks[-1]
+    print('presses:', len(seeks), 'paths:', {k: sum(1 for s in seeks if s[1] == k) for k in set(s[1] for s in seeks)})
+    print('first target %.1f, last target %.1f' % (first[2], last[2]))
+    jumps = []
+    prev = None
+    for t, k, v in seq:
+        if t < first[0]: prev = v; continue
+        if prev is not None and v < prev - 2: jumps.append((t.strftime('%H:%M:%S.%f')[:-3], k, prev, v))
+        prev = v
+    for j in jumps[:15]: print('jump back at %s (%s): %.1f -> %.1f' % j)
+    print('no jump back: ' + ('OK' if not jumps else 'FAIL (%d)' % len(jumps)))
+    after = [s for s in seq if s[1] == 'pos' and (s[0] - last[0]).total_seconds() >= 10]
+    if not after: print('end at last target: NO DATA'); sys.exit(1)
+    p = after[0][2]
+    el = (after[0][0] - last[0]).total_seconds()
+    ok = last[2] - 3 <= p <= last[2] + el + 3
+    print('position %.1f s after last press: %.1f (target %.1f)' % (el, p, last[2]))
+    print('end at last target: ' + ('OK' if ok else 'FAIL'))
+    sys.exit(0 if ok and not jumps else 1)
+    EOF
+    A="adb -s 192.168.50.60:5555"; $A logcat -c; $A shell input keyevent 22 22 22 22 22 22 22 22; sleep 15; $A logcat -d -v time -s BufferZone > before1.log; python -I check.py before1.log; ./shot.sh s13 >/dev/null
+EXIT: 0
+OUTPUT:
+    presses: 8 paths: {'seek-reload': 7, 'seek-buffer': 1}
+    first target 60.1, last target 270.1
+    jump back at 20:19:20.379 (pos): 270.1 -> 120.1
+    jump back at 20:19:20.597 (pos): 270.1 -> 180.1
+    no jump back: FAIL (2)
+    position 10.5 s after last press: 189.3 (target 270.1)
+    end at last target: FAIL
+
+### EVIDENCE: WORK 2026-11-24T19:19:42.580Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && grep -n "TMP" before1.log | sed -n 1,30p | cut -c1-90
+EXIT: 0
+OUTPUT:
+    13:11-24 20:19:20.442 I/BufferZone(11178): seekpos TMP pos=240.1 target=none
+    14:11-24 20:19:20.476 I/BufferZone(11178): seekpos TMP pos=270.1 target=none
+    15:11-24 20:19:20.597 I/BufferZone(11178): seekpos TMP pos=180.1 target=none
+    16:11-24 20:19:21.162 I/BufferZone(11178): seekpos TMP pos=180.1 target=none
+    17:11-24 20:19:21.665 I/BufferZone(11178): seekpos TMP pos=180.3 target=none
+    18:11-24 20:19:22.167 I/BufferZone(11178): seekpos TMP pos=180.8 target=none
+    19:11-24 20:19:22.668 I/BufferZone(11178): seekpos TMP pos=181.3 target=none
+    20:11-24 20:19:23.170 I/BufferZone(11178): seekpos TMP pos=181.8 target=none
+    21:11-24 20:19:23.671 I/BufferZone(11178): seekpos TMP pos=182.3 target=none
+    22:11-24 20:19:24.173 I/BufferZone(11178): seekpos TMP pos=182.8 target=none
+    23:11-24 20:19:24.675 I/BufferZone(11178): seekpos TMP pos=183.3 target=none
+    24:11-24 20:19:25.177 I/BufferZone(11178): seekpos TMP pos=183.8 target=none
+    25:11-24 20:19:25.678 I/BufferZone(11178): seekpos TMP pos=184.3 target=none
+    26:11-24 20:19:26.180 I/BufferZone(11178): seekpos TMP pos=184.8 target=none
+    27:11-24 20:19:26.681 I/BufferZone(11178): seekpos TMP pos=185.3 target=none
+    28:11-24 20:19:27.183 I/BufferZone(11178): seekpos TMP pos=185.8 target=none
+    29:11-24 20:19:27.686 I/BufferZone(11178): seekpos TMP pos=186.3 target=none
+    30:11-24 20:19:28.188 I/BufferZone(11178): seekpos TMP pos=186.8 target=none
+    31:11-24 20:19:28.690 I/BufferZone(11178): seekpos TMP pos=187.4 target=none
+    32:11-24 20:19:29.192 I/BufferZone(11178): seekpos TMP pos=187.8 target=none
+
+### EVIDENCE: WORK 2026-11-24T19:20:20.038Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && adb -s 192.168.50.60:5555 shell input keyevent 4; sleep 2; ./shot.sh s14
+EXIT: 0
+OUTPUT:
+    s14_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:20:41.813Z
+COMMAND: cd /d/dev_projects/buffer-zone && python -I - android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt <<'EOF'
+    import sys
+    p=sys.argv[1]; s=open(p,encoding='utf-8').read()
+    def rep(a,b):
+        global s
+        assert s.count(a)==1, a
+        s=s.replace(a,b)
+    rep('''private val DIRECT_CONTAINERS = setOf("mkv", "mp4", "m4v", "mov", "webm", "mpegts", "ts")
+    ''','''private val DIRECT_CONTAINERS = setOf("mkv", "mp4", "m4v", "mov", "webm", "mpegts", "ts")
+    
+    /** A far HLS skip waits this long after the last press, so fast presses start one new stream. */
+    private const val SEEK_WAIT_MS = 500L
+    ''')
+    rep('''    private var restarts = mutableListOf<Long>()
+    ''','''    private var restarts = mutableListOf<Long>()
+        // A far HLS skip: the target stays on the slider until its stream loads; each load takes a number, and only the newest one starts.
+        private var seekTarget: Double? = null
+        private var seekJob: Job? = null
+        private var loadGen = 0
+    ''')
+    rep('''                load(req.startAt, playWhenReady = true)
+    ''','''                load(req.startAt, playWhenReady = true, gen = ++loadGen)
+    ''')
+    rep('''    /** [playWhenReady] false keeps a paused video paused after a reload. */
+        private suspend fun load(startAt: Double, playWhenReady: Boolean) {
+            val p = part ?: return
+            val m = meta ?: return
+            tracksChecked = false
+            runCatching { App.plex.selectStreams(p.id, audioId, subId ?: 0) }
+    ''','''    /** [playWhenReady] false keeps a paused video paused after a reload. [gen] is from [loadGen]; a newer load stops this one. */
+        private suspend fun load(startAt: Double, playWhenReady: Boolean, gen: Int) {
+            val p = part ?: return
+            val m = meta ?: return
+            tracksChecked = false
+            runCatching { App.plex.selectStreams(p.id, audioId, subId ?: 0) }
+            if (gen != loadGen) return
+    ''')
+    rep('''            transcodeSession = UUID.randomUUID().toString()
+                val params = hlsParams(startAt, if (burn) "burn" else "none")
+                runCatching { App.plex.get("/video/:/transcode/universal/decision", params) }
+    ''','''            val session = UUID.randomUUID().toString()
+                transcodeSession = session
+                val params = hlsParams(startAt, if (burn) "burn" else "none")
+                runCatching { App.plex.get("/video/:/transcode/universal/decision", params) }
+                if (gen != loadGen) {
+                    // A newer load runs: stop the session that this load made, not the one in the field.
+                    if (transcodeSession == session) transcodeSession = null
+                    App.scope.launch { App.plex.stopTranscode(session) }
+                    return
+                }
+    ''')
+    rep('''        // With copyts=1 the HLS playlist covers the whole file and keeps absolute times, so both modes start at startAt.
+            player.setMediaItem(item, (startAt * 1000).toLong())
+    ''','''        // With copyts=1 the HLS playlist covers the whole file and keeps absolute times, so both modes start at startAt.
+            if (seekJob == null) seekTarget = null
+            player.setMediaItem(item, (startAt * 1000).toLong())
+    ''')
+    rep('''    private suspend fun reload(t: Double) {
+            val play = player.playWhenReady
+            stopTranscode()
+            load(t, play)
+        }
+    ''','''    private suspend fun reload(t: Double) {
+            val gen = ++loadGen
+            val play = player.playWhenReady
+            stopTranscode()
+            load(t, play, gen)
+        }
+    ''')
+    rep('''        // HLS: inside the buffer seek directly; outside, start a new transcode at the new position.
+            val bufferedTo = player.bufferedPosition / 1000.0
+            if (t >= position - 30 && t <= bufferedTo) { App.log("seek TMP path=buffer t=$t"); player.seekTo((t * 1000).toLong()); position = t; return }
+            App.log("seek TMP path=reload t=$t")
+            position = t
+            scope.launch { reload(t) }
+        }
+    ''','''        // HLS: inside the buffer seek directly; outside, start a new transcode at the new position.
+            // While a far skip waits or loads, the old stream's buffer does not count, and the next press counts from the target.
+            val bufferedTo = player.bufferedPosition / 1000.0
+            if (seekTarget == null && t >= position - 30 && t <= bufferedTo) { App.log("seek TMP path=buffer t=$t"); player.seekTo((t * 1000).toLong()); position = t; return }
+            App.log("seek TMP path=reload t=$t")
+            position = t
+            seekTarget = t
+            seekJob?.cancel()
+            seekJob = scope.launch { delay(SEEK_WAIT_MS); seekJob = null; reload(t) }
+        }
+    ''')
+    rep('''                position = player.currentPosition / 1000.0
+                    App.log("seekpos TMP pos=${"%.1f".format(position)} target=none")
+    ''','''                if (seekTarget == null) position = player.currentPosition / 1000.0
+                    App.log("seekpos TMP pos=${"%.1f".format(position)} target=$seekTarget")
+    ''')
+    rep('''    private fun stopInternal() {
+            if (meta != null) report("stopped")
+            timer?.cancel()
+    ''','''    private fun stopInternal() {
+            if (meta != null) report("stopped")
+            timer?.cancel()
+            seekJob?.cancel(); seekJob = null; seekTarget = null
+            loadGen++
+    ''')
+    open(p,'w',encoding='utf-8',newline='').write(s)
+    EOF
+    git diff --stat -- android/
+EXIT: 0
+OUTPUT:
+    warning: in the working copy of 'android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt', LF will be replaced by CRLF the next time Git touches it
+     .../main/java/com/dkrb56/bufferzone/Playback.kt    | 40 +++++++++++++++++-----
+     1 file changed, 32 insertions(+), 8 deletions(-)
+
+### EVIDENCE: WORK 2026-11-24T19:20:47.791Z
+COMMAND: cd /d/dev_projects/buffer-zone/android && ./gradlew.bat assembleDebug -q 2>&1 | tail -15; echo EXIT=${PIPESTATUS[0]}; adb -s 192.168.50.60:5555 install -r app/build/outputs/apk/debug/app-debug.apk
+EXIT: 0
+OUTPUT:
+    EXIT=0
+    Performing Streamed Install
+    Success
+
+### EVIDENCE: WORK 2026-11-24T19:21:20.215Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && adb -s 192.168.50.60:5555 shell monkey -p com.dkrb56.bufferzone -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1; sleep 8; ./shot.sh s15
+EXIT: 0
+OUTPUT:
+    s15_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:21:33.629Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && sleep 6; ./shot.sh s16
+EXIT: 0
+OUTPUT:
+    s16_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:21:45.939Z
+COMMAND: cd /d/dev_projects/buffer-zone/android/app/src/main/java/com/dkrb56/bufferzone && grep -n "Continue watching" -A25 HomeScreen.kt | grep -n "onClick\|Focusable\|App.play\|App.open" | head
+EXIT: 0
+OUTPUT:
+    3:103-    androidx.compose.runtime.LaunchedEffect(cw != null, App.playback == null) {
+    4:104-        if (cw != null && App.playback == null) { kotlinx.coroutines.delay(150); runCatching { firstFr.requestFocus() } }
+    37:149-                            Focusable({ cwShowAll = !showAll }, Modifier.fillMaxWidth()) { f ->
+
+### EVIDENCE: WORK 2026-11-24T19:21:48.282Z
+COMMAND: grep -n "fun CwRow\|fun ContinueRow\|App.resume\|App.play(\|onLongClick\|App.open(" HomeScreen.kt | head
+EXIT: 0
+OUTPUT:
+    204:private fun ContinueRow(i: Item, isNext: Boolean, fr: androidx.compose.ui.focus.FocusRequester? = null) {
+    210:    Focusable({ App.play(i) }, Modifier.fillMaxWidth(), focusRequester = fr) { f ->
+
+### EVIDENCE: WORK 2026-11-24T19:21:53.331Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 21; sleep 0.7; $A 20; sleep 0.5; $A 20; sleep 0.7; $A 23; sleep 5; $A 22; sleep 0.7; for i in 1 2 3 4; do $A 22; sleep 0.5; done; ./shot.sh s17
+EXIT: 0
+OUTPUT:
+    s17_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:22:18.016Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; for i in 1 2 3 4 5 6; do $A 21; sleep 0.4; done; $A 19; sleep 0.6; ./shot.sh s18
+EXIT: 0
+OUTPUT:
+    s18_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:22:32.280Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 23; sleep 5; $A 22; sleep 0.7; for i in 1 2 3 4; do $A 22; sleep 0.5; done; ./shot.sh s19
+EXIT: 0
+OUTPUT:
+    s19_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:22:53.174Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 23; sleep 4; $A 22; sleep 0.6; $A 22; sleep 0.5; $A 22; sleep 0.5; $A 23; sleep 1.5; $A 20; sleep 0.5; $A 23; sleep 1.5; for i in 1 2 3; do $A 21; sleep 0.5; done; ./shot.sh s20
+EXIT: 0
+OUTPUT:
+    s20_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:23:18.191Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A shell input keyevent 23; sleep 12; $A logcat -c; $A shell input keyevent 22 22 22 22 22 22 22 22; sleep 15; $A logcat -d -v time -s BufferZone > after1.log; python -I check.py after1.log; echo EXIT=$?
+EXIT: 0
+OUTPUT:
+    no seek lines
+    EXIT=2
+
+### EVIDENCE: WORK 2026-11-24T19:23:49.874Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && tail -5 after1.log; ./shot.sh s21
+EXIT: 0
+OUTPUT:
+    11-24 20:23:43.930 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:23:45.438 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:23:45.940 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:23:46.441 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:23:46.943 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    s21_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:23:58.864Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A shell input keyevent 4; sleep 1; $A shell input keyevent 23; sleep 2; $A shell input keyevent 4; sleep 4; $A logcat -d -v time -s BufferZone | tail -3; ./shot.sh s22
+EXIT: 0
+OUTPUT:
+    11-24 20:24:07.066 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:24:07.568 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:24:08.070 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    s22_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:24:20.943Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A shell input keyevent 126; sleep 3; $A logcat -d -v time -s BufferZone | tail -3; $A logcat -d -v time | grep -i -E "exoplayer|bufferzone|AndroidRuntime" | grep -v "seekpos" | tail -15
+EXIT: 0
+OUTPUT:
+    11-24 20:24:23.201 I/BufferZone(12247): seekpos TMP pos=240.4 target=null
+    11-24 20:24:23.702 I/BufferZone(12247): seekpos TMP pos=240.9 target=null
+    11-24 20:24:24.203 I/BufferZone(12247): seekpos TMP pos=241.4 target=null
+    11-24 20:24:07.851 D/ApplicationSwitchService( 1501): Top packageName:com.dkrb56.bufferzone
+    11-24 20:24:08.436 I/ImageStickingService( 3264):  List = com.dkrb56.bufferzone.MainActivity
+    11-24 20:24:10.855 D/ApplicationSwitchService( 1501): Top packageName:com.dkrb56.bufferzone
+    11-24 20:24:13.859 D/ApplicationSwitchService( 1501): Top packageName:com.dkrb56.bufferzone
+    11-24 20:24:15.096 I/chatty  (12247): uid=10122(com.dkrb56.bufferzone) identical 2 lines
+    11-24 20:24:16.860 D/ApplicationSwitchService( 1501): Top packageName:com.dkrb56.bufferzone
+    11-24 20:24:17.603 I/chatty  (12247): uid=10122(com.dkrb56.bufferzone) identical 1 line
+    11-24 20:24:18.601 I/ImageStickingService( 3264):  List = com.dkrb56.bufferzone.MainActivity
+    11-24 20:24:19.864 D/ApplicationSwitchService( 1501): Top packageName:com.dkrb56.bufferzone
+    11-24 20:24:20.563 D/AndroidRuntime(13186): >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+    11-24 20:24:20.567 I/AndroidRuntime(13186): Using default boot image
+    11-24 20:24:20.567 I/AndroidRuntime(13186): Leaving lock profiling enabled
+    11-24 20:24:20.716 D/AndroidRuntime(13186): Calling main entry com.android.commands.input.Input
+    11-24 20:24:20.732 D/AndroidRuntime(13186): Shutting down VM
+    11-24 20:24:22.868 D/ApplicationSwitchService( 1501): Top packageName:com.dkrb56.bufferzone
+
+### EVIDENCE: WORK 2026-11-24T19:24:28.560Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A shell input keyevent 4; sleep 2; ./shot.sh s23; $A logcat -d -v time -s BufferZone | tail -1
+EXIT: 0
+OUTPUT:
+    s23_s.png
+    11-24 20:24:28.719 I/BufferZone(12247): seekpos TMP pos=245.9 target=null
+
+### EVIDENCE: WORK 2026-11-24T19:24:39.269Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && head -5 after1.log; grep -v seekpos after1.log | head
+EXIT: 0
+OUTPUT:
+    --------- beginning of main
+    11-24 20:23:31.379 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:23:31.881 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:23:32.382 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    11-24 20:23:33.386 I/BufferZone(12247): seekpos TMP pos=237.8 target=null
+    --------- beginning of main
+    --------- beginning of system
+
+### EVIDENCE: WORK 2026-11-24T19:24:45.846Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A logcat -c; $A shell input keyevent 23; sleep 14; $A logcat -d -v time -s BufferZone | tail -4; ./shot.sh s24
+EXIT: 0
+OUTPUT:
+    11-24 20:24:59.349 I/BufferZone(12247): seekpos TMP pos=249.2 target=null
+    11-24 20:24:59.850 I/BufferZone(12247): seekpos TMP pos=249.7 target=null
+    11-24 20:25:00.351 I/BufferZone(12247): seekpos TMP pos=250.2 target=null
+    11-24 20:25:00.852 I/BufferZone(12247): seekpos TMP pos=250.7 target=null
+    s24_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:25:06.826Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A logcat -c; $A shell input keyevent 22 22 22 22 22 22 22 22; sleep 15; $A logcat -d -v time -s BufferZone > after1.log; python -I check.py after1.log; echo EXIT=$?
+EXIT: 0
+OUTPUT:
+    presses: 8 paths: {'seek-reload': 7, 'seek-buffer': 1}
+    first target 286.7, last target 496.7
+    no jump back: OK
+    position 10.0 s after last press: 504.7 (target 496.7)
+    end at last target: OK
+    EXIT=0
+
+### EVIDENCE: WORK 2026-11-24T19:25:25.907Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && grep TMP after1.log | sed -n 1,22p | cut -c7-90
+EXIT: 0
+OUTPUT:
+    20:25:07.056 I/BufferZone(12247): seek TMP path=reload t=316.692
+    20:25:07.069 I/BufferZone(12247): seek TMP path=reload t=346.692
+    20:25:07.080 I/BufferZone(12247): seek TMP path=reload t=376.692
+    20:25:07.086 I/BufferZone(12247): seek TMP path=reload t=406.692
+    20:25:07.096 I/BufferZone(12247): seek TMP path=reload t=436.692
+    20:25:07.112 I/BufferZone(12247): seek TMP path=reload t=466.692
+    20:25:07.135 I/BufferZone(12247): seek TMP path=reload t=496.692
+    20:25:07.372 I/BufferZone(12247): seekpos TMP pos=496.7 target=496.692
+    20:25:07.873 I/BufferZone(12247): seekpos TMP pos=496.7 target=496.692
+    20:25:07.993 I/BufferZone(12247): seekpos TMP pos=496.7 target=null
+    20:25:08.628 I/BufferZone(12247): seekpos TMP pos=496.7 target=null
+    20:25:09.129 I/BufferZone(12247): seekpos TMP pos=496.7 target=null
+    20:25:09.630 I/BufferZone(12247): seekpos TMP pos=497.2 target=null
+    20:25:10.132 I/BufferZone(12247): seekpos TMP pos=497.7 target=null
+    20:25:10.633 I/BufferZone(12247): seekpos TMP pos=498.2 target=null
+    20:25:11.134 I/BufferZone(12247): seekpos TMP pos=498.7 target=null
+    20:25:11.636 I/BufferZone(12247): seekpos TMP pos=499.2 target=null
+    20:25:12.137 I/BufferZone(12247): seekpos TMP pos=499.7 target=null
+    20:25:12.638 I/BufferZone(12247): seekpos TMP pos=500.2 target=null
+    20:25:13.140 I/BufferZone(12247): seekpos TMP pos=500.7 target=null
+
+### EVIDENCE: WORK 2026-11-24T19:25:30.234Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A logcat -c; $A shell input keyevent 22 22 22 22 22 22 22 22 22 22; sleep 15; $A logcat -d -v time -s BufferZone > after2.log; python -I check.py after2.log; echo EXIT=$?
+EXIT: 0
+OUTPUT:
+    presses: 10 paths: {'seek-reload': 9, 'seek-buffer': 1}
+    first target 547.8, last target 817.8
+    no jump back: OK
+    position 10.4 s after last press: 826.2 (target 817.8)
+    end at last target: OK
+    EXIT=0
+
+### EVIDENCE: WORK 2026-11-24T19:25:51.788Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; keys=$(for i in $(seq 110); do printf '22 '; done); $A logcat -c; $A shell input keyevent $keys; sleep 15; $A logcat -d -v time -s BufferZone > after3a.log; python -I check.py after3a.log; echo EXIT=$?; $A logcat -c; $A shell input keyevent 22 22 22 22 22 22 22 22; sleep 15; $A logcat -d -v time -s BufferZone > after3.log; python -I check.py after3.log; echo EXIT=$?
+EXIT: 0
+OUTPUT:
+    presses: 110 paths: {'seek-reload': 109, 'seek-buffer': 1}
+    first target 866.8, last target 4136.8
+    no jump back: OK
+    position 10.3 s after last press: 4144.9 (target 4136.8)
+    end at last target: OK
+    EXIT=0
+    presses: 8 paths: {'seek-reload': 6, 'seek-buffer': 2}
+    first target 4180.4, last target 4390.4
+    no jump back: OK
+    position 10.4 s after last press: 4399.3 (target 4390.4)
+    end at last target: OK
+    EXIT=0
+
+### EVIDENCE: WORK 2026-11-24T19:26:31.980Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; sleep 10; $A logcat -c; $A shell input keyevent 22; sleep 8; $A logcat -d -v time -s BufferZone > buffer.log; grep "seek TMP" buffer.log; echo "targets set: $(grep -c 'target=[0-9]' buffer.log)"; grep TMP buffer.log | sed -n '1,4p;$p' | cut -c7-90
+EXIT: 0
+OUTPUT:
+    11-24 20:26:42.410 I/BufferZone(12247): seek TMP path=buffer t=4451.97
+    targets set: 0
+    20:26:42.017 I/BufferZone(12247): seekpos TMP pos=4422.0 target=null
+    20:26:42.410 I/BufferZone(12247): seek TMP path=buffer t=4451.97
+    20:26:42.520 I/BufferZone(12247): seekpos TMP pos=4452.0 target=null
+    20:26:43.021 I/BufferZone(12247): seekpos TMP pos=4452.3 target=null
+    20:26:51.045 I/BufferZone(12247): seekpos TMP pos=4460.4 target=null
+
+### EVIDENCE: WORK 2026-11-24T19:26:55.769Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A logcat -c; $A shell input keyevent 22 22 22 22 22 22; sleep 6; $A shell input keyevent 20; sleep 1; $A exec-out screencap -p > after.png; $A logcat -d -v time -s BufferZone | grep -E "seek TMP|seekpos" | sed -n '$p' | cut -c7-90; $A logcat -d -v time -s BufferZone | grep "seek TMP" | tail -1 | cut -c7-90; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w $PWD/resize.ps1)" "$(cygpath -w $PWD/after.png)" "$(cygpath -w $PWD/after_s.png)"
+EXIT: 0
+OUTPUT:
+    20:27:06.552 I/BufferZone(12247): seekpos TMP pos=4653.9 target=null
+    20:26:56.212 I/BufferZone(12247): seek TMP path=reload t=4645.37
+
+### EVIDENCE: WORK 2026-11-24T19:27:13.011Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555"; $A shell input keyevent 4; sleep 1; $A shell input keyevent 4; sleep 3; $A logcat -d -v time -s BufferZone | tail -2 | cut -c7-90; ./shot.sh s25
+EXIT: 0
+OUTPUT:
+    20:27:12.576 I/BufferZone(12247): seekpos TMP pos=4659.9 target=null
+    20:27:13.078 I/BufferZone(12247): seekpos TMP pos=4660.4 target=null
+    s25_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:27:25.728Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 20; sleep 0.5; $A 22; sleep 0.7; for i in 1 2 3 4; do $A 22; sleep 0.5; done; $A 23; sleep 4; ./shot.sh s26
+EXIT: 0
+OUTPUT:
+    s26_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:27:45.501Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 20; sleep 0.5; $A 20; sleep 0.5; $A 22; sleep 0.7; ./shot.sh s27
+EXIT: 0
+OUTPUT:
+    s27_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:27:54.570Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 21; sleep 0.6; $A 20; sleep 0.5; $A 20; sleep 0.6; ./shot.sh s28
+EXIT: 0
+OUTPUT:
+    s28_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:28:03.950Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && A="adb -s 192.168.50.60:5555 shell input keyevent"; $A 21; sleep 0.5; $A 21; sleep 0.6; ./shot.sh s29 >/dev/null; $A 23; sleep 4; ./shot.sh s30
+EXIT: 0
+OUTPUT:
+    s30_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:28:18.270Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && adb -s 192.168.50.60:5555 shell input keyevent 23; sleep 1.5; ./shot.sh s31
+EXIT: 0
+OUTPUT:
+    s31_s.png
+
+### EVIDENCE: WORK 2026-11-24T19:28:28.651Z
+COMMAND: cd "$CLAUDE_JOB_DIR/tmp" && adb -s 192.168.50.60:5555 exec-out run-as com.dkrb56.bufferzone cat shared_prefs/bufferzone.xml > prefs-now.xml; python -I - <<'EOF'
+    import re, html, json
+    def load(p):
+        x=open(p,encoding='utf-8').read()
+        s=json.loads(html.unescape(re.search(r'name="settings">([^<]*)<',x).group(1)))
+        t=re.search(r'name="token">([^<]*)<',x).group(1)
+        return s,t
+    a,ta=load(r'C:/Users/dani/.claude/jobs/f0baf0ca/tmp/prefs-backup.xml'); b,tb=load('prefs-now.xml')
+    print('token same:', ta==tb)
+    for k in sorted(set(a)|set(b)):
+        if a.get(k)!=b.get(k): print('changed', k, ':', json.dumps(a.get(k))[:120], '->', json.dumps(b.get(k))[:120])
+    print('quality in now:', 'quality' in b)
+    EOF
+EXIT: 0
+OUTPUT:
+    token same: True
+    changed lastLibrary : {"movie": "1", "kids": "9"} -> {"movie": "1", "kids": "9", "show": "3"}
+    quality in now: False
+
+### EVIDENCE: WORK 2026-11-24T19:28:36.096Z
+COMMAND: cd /d/dev_projects/buffer-zone && f=android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt && python -I - "$f" <<'EOF'
+    import sys
+    p=sys.argv[1]; s=open(p,encoding='utf-8').read()
+    def rep(a,b):
+        global s
+        assert s.count(a)==1, a
+        s=s.replace(a,b)
+    rep('{ App.log("seek TMP path=buffer t=$t"); player.seekTo(', '{ player.seekTo(')
+    rep('        App.log("seek TMP path=reload t=$t")\n', '')
+    rep('                App.log("seekpos TMP pos=${"%.1f".format(position)} target=$seekTarget")\n', '')
+    open(p,'w',encoding='utf-8',newline='').write(s)
+    EOF
+    grep -c TMP $f; git diff -- $f
+EXIT: 0
+OUTPUT:
+     
+         fun seekBy(d: Double) = seekTo(position + d)
+    @@ -380,7 +400,7 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
+             timer = scope.launch {
+                 var tick = 0
+                 while (isActive) {
+    -                position = player.currentPosition / 1000.0
+    +                if (seekTarget == null) position = player.currentPosition / 1000.0
+                     if (duration <= 0 && player.duration > 0) duration = player.duration / 1000.0
+                     if (tick % 20 == 0) report(if (player.isPlaying) "playing" else "paused")
+                     // Plex ends idle HLS sessions after a few minutes; a ping every 30 s keeps them.
+    @@ -412,6 +432,8 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
+         private fun stopInternal() {
+             if (meta != null) report("stopped")
+             timer?.cancel()
+    +        seekJob?.cancel(); seekJob = null; seekTarget = null
+    +        loadGen++
+             player.stop()
+             val s = transcodeSession
+             transcodeSession = null
+
+### EVIDENCE: WORK 2026-11-24T19:28:43.120Z
+COMMAND: gradle -p android test; echo EXIT=$?
+EXIT: 0
+OUTPUT:
+    /usr/bin/bash: line 1: gradle: command not found
+    EXIT=127
+
+### EVIDENCE: WORK 2026-11-24T19:28:45.715Z
+COMMAND: android/gradlew.bat -p android test 2>&1 | tail -5; echo EXIT=${PIPESTATUS[0]}; cd android && ./gradlew.bat assembleDebug 2>&1 | tail -3; echo EXIT=${PIPESTATUS[0]}
+EXIT: 0
+OUTPUT:
+    > Task :app:test
+    
+    BUILD SUCCESSFUL in 24s
+    25 actionable tasks: 5 executed, 20 up-to-date
+    Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.3.1/userguide/configuration_cache_enabling.html
+    EXIT=0
+    BUILD SUCCESSFUL in 1s
+    37 actionable tasks: 3 executed, 34 up-to-date
+    Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.3.1/userguide/configuration_cache_enabling.html
+    EXIT=0
+
+### EVIDENCE: WORK 2026-11-24T19:29:15.890Z
+COMMAND: adb -s 192.168.50.60:5555 install -r app/build/outputs/apk/debug/app-debug.apk && adb -s 192.168.50.60:5555 shell monkey -p com.dkrb56.bufferzone -c android.intent.category.LEANBACK_LAUNCHER 1 >/dev/null 2>&1; cd .. && git status --short; date "+%Y-%m-%d %H:%M %Z"
+EXIT: 0
+OUTPUT:
+    Performing Streamed Install
+    Success
+     M android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt
+    2026-11-24 20:29 CEST
+
+### EVIDENCE: WORK 2026-11-24T19:29:24.375Z
+COMMAND: git add android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt && git commit -m "Android TV: keep the slider at the last far skip; one reload, newest wins (slider-jumps-back-and-forth-after)" -- android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt && git log --oneline -1 && git status --short
+EXIT: 0
+OUTPUT:
+    warning: in the working copy of 'android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt', LF will be replaced by CRLF the next time Git touches it
+    warning: in the working copy of 'android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt', LF will be replaced by CRLF the next time Git touches it
+    [main 8d1008a] Android TV: keep the slider at the last far skip; one reload, newest wins (slider-jumps-back-and-forth-after)
+     1 file changed, 30 insertions(+), 8 deletions(-)
+    8d1008a Android TV: keep the slider at the last far skip; one reload, newest wins (slider-jumps-back-and-forth-after)
+
+### 2. WORK — ok
+On Android TV, fast far skips on a converted stream now end at the last skip target. The slider does not jump back.
+Files: android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt
+Blockers: none
 
 ## What changed
-- I stopped the work at step 1. Somebody probably used the TV, and my app install stopped their video.
-- I added only the temporary log lines of step 1 to `Playback.kt`. They are not committed. The fix (step 2) is not written yet.
-- I installed a debug build with these log lines on the TV at 20:13.
+- On Android TV, fast far skips on a converted stream now end at the last skip target. The slider does not jump back.
+- The app waits 0.5 s after the last far press and then starts one new stream (decision 1).
+- When a newer load starts, an older load stops and closes its own server session. Only the newest load plays.
+- A skip inside the loaded part still seeks in the player. It does not start a new stream.
+- Commit `8d1008a` on `main`. It is not pushed.
 
 ## Why
-- At 20:13:13 my `adb install -r` stopped the Buffer Zone app on the TV. The TV log says the app was in the foreground then (`Killing 8480:com.dkrb56.bufferzone/u0a122 (adj 0)`).
-- The app had run since 19:11. The Continue watching row then showed "Slow Horses S02E03, Watched today 20:14". So probably somebody watched that episode on the TV.
-- The TV test sends many key presses and plays a test video. I must not do that while a person uses the TV.
-- I launched the Buffer Zone home screen once at 20:14 and pressed no other keys. The app now shows its home screen.
+- Before the fix, each far press started its own reload. The reloads finished in random order, and the slowest one won.
+- Proof from the log before the fix: targets 90 … 270 s, loads finished at 120, 240, 270, then 180. Playback continued at 180 s. 10 s after the last press, the position was 189.3 s, but the target was 270.1 s.
+- While a reload was loading, the timer also put the old position back on the slider.
 
 ## Files
-- `android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt`: 3 temporary `App.log("… TMP …")` lines (in `seekTo` and in the timer). The next run needs them for the proof and removes them before the commit.
+- `android/app/src/main/java/com/dkrb56/bufferzone/Playback.kt`: added the pending seek target, the 0.5 s wait job and the load generation counter in `seekTo`, `startTimer`, `reload`, `load`, `play` and `stopInternal`.
 
 ## Verification
-- `./gradlew.bat assembleDebug -q` in `android/`: exit 0.
-- `adb -s 192.168.50.60:5555 install -r app/build/outputs/apk/debug/app-debug.apk`: `Success`.
-- `adb logcat -d -v time -s BufferZone ActivityManager:I PackageManager:I`: shows the stop of the foreground app at 20:13:13 (lines quoted above).
-- I saved a copy of the TV app settings in the job folder. The quality setting is not set, so the app uses Direct Play. A converted stream needs a quality change for the test.
-- The bug is not reproduced yet. The check `gradle -p android test` did not run yet.
+- Test title: "Creepies" (2004, 1 h 32 min). It was never started before the test. I used "Original quality" on its detail page. That choice is only for that one start, so the saved quality setting did not change.
+- A script in the job folder (`check.py`) read the temporary log lines (`seek TMP …`, `seekpos TMP …`) from `adb logcat`.
+- Before the fix, 8 fast presses: `no jump back: FAIL (2)` (270.1 → 120.1 and 270.1 → 180.1), `end at last target: FAIL` (189.3 s, target 270.1 s).
+- After the fix, run 1 (8 presses, 287 → 497 s): `no jump back: OK`, `end at last target: OK` (504.7 s after 10 s).
+- After the fix, run 2 (10 presses, 548 → 818 s): both `OK` (826.2 s after 10.4 s).
+- After the fix, run 3: 110 presses to 4137 s (3/4 of the movie): both `OK`. Then 8 more presses to 4390 s: both `OK` (4399.3 s after 10.4 s).
+- The log showed one target for each burst and one load per burst, not one load per press.
+- One press inside the buffer: `seek TMP path=buffer t=4451.97`, and no log line had a pending target. I did not log the network calls, so the "no decision call" part rests on this code path.
+- Screenshot with the controls shown, 6 s after the last target 4645 s (1:17:25): the time text was 1:17:31 / 1:32:00, and the stream was "Converted".
+- I removed the temporary log lines (`grep -c TMP` = 0). `git diff --stat` showed only `Playback.kt`.
+- Chosen check `gradle -p android test`: exit 127, `gradle: command not found`. Gradle is not on PATH on this machine.
+- `android/gradlew.bat -p android test`: `BUILD SUCCESSFUL`, exit 0.
+- `./gradlew.bat assembleDebug` in `android/`: `BUILD SUCCESSFUL`, exit 0. I installed this clean build on the TV and opened the app home screen.
+- Watch state: the test stayed below 90 %, so the app sent no "watched" mark. After the test, I pressed the app's watched button two times. The app showed "Marked unwatched", and the page showed "Play" with no resume point.
 
 ## Follow-ups
-- A Plex helper script on the PC that reads and resets the watch state of the test title was refused by the permission check. It used the account token from the TV app settings. I do not need it: the app's own "mark watched" and "mark unwatched" buttons can reset a title that nobody started.
-- Project memory asks for a version bump, `npm run build:all`, push and release after each task. A worker does not push; this stays for the user.
-- `gradle` is not on PATH on this machine, so the check command `gradle -p android test` can fail with "command not found" (an earlier report saw this). `android/gradlew.bat -p android test` works.
+- The check command `gradle -p android test` in `.dispatch/checks.txt` fails here because `gradle` is not on PATH. `android/gradlew.bat -p android test` works.
+- The TV app settings now have one new key: `lastLibrary.show = "3"`. I opened the TV Shows library by mistake while I looked for the Movies library. The other settings are the same as the backup copy from before the test.
+- The server still has "last viewed today" for "Creepies". The app buttons cannot reset that.
+- Windows and LG webOS keep the old behaviour (decision 2). A new ticket can check them.
+- Project memory asks for a version bump, `npm run build:all`, push and release. A worker does not push, so these steps stay for the user.
+- In the first session, my app install closed the app on the TV. The second home screen showed Slow Horses "watched today 20:16", so somebody watched it on another device. I cannot tell if somebody also used the TV at 20:13.
 
 ### Token usage
 | Model | Input | Cache write | Cache read | Output | Total |
 |---|---|---|---|---|---|
-| claude-opus-5-5 | 66 | 142342 | 1227982 | 22855 | 1393245 |
+| claude-opus-5-5 | 192 | 208789 | 7084276 | 53262 | 7346519 |
