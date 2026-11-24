@@ -61,6 +61,23 @@ function Refuse([string]$Why) {
   exit 2
 }
 
+# A refusal that ends when a work folder, the files or the branch of another task are free (ticket
+# keep-a-reply-that-the-worker-script). The verb reply sets $script:KeepReply for a work run: the
+# reply goes into <ticket-id>.reply as JSON (text, at, report: the time of the report in ms, 0
+# without one), and Dispatch sends it when the project is free. A newer reply replaces it.
+$script:KeepReply = ''
+function Refuse-Wait([string]$Why) {
+  if ($script:KeepReply) {
+    $report = Join-Path $Reports "$Id.md"
+    $time = 0
+    if (Test-Path -LiteralPath $report) { $time = [DateTimeOffset]::new((Get-Item -LiteralPath $report).LastWriteTimeUtc).ToUnixTimeMilliseconds() }
+    $kept = [ordered]@{ text = $script:KeepReply; at = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds(); report = $time }
+    [IO.File]::WriteAllText((Join-Path $Reports "$Id.reply"), (ConvertTo-Json $kept -Compress))
+    $Why += '; Dispatch keeps this reply and sends it then'
+  }
+  Refuse $Why
+}
+
 function Need-Id {
   if (-not $Id) { Refuse "the verb $Verb needs a ticket id" }
 }
@@ -800,8 +817,8 @@ function Enter-WorkFolder([string]$Use, $Worker) {
   if ($session -gt 0) {
     $number = $session
     $holder = Record-Holder $session
-    if ($holder -and $count -eq 1 -and $session -eq 1) { Refuse "the work folder of this project is in use (task $holder); the run starts when it is free" }
-    if ($holder) { Refuse "the work folder $session of this project, where the session of this task runs, is in use (task $holder); the run starts when it is free" }
+    if ($holder -and $count -eq 1 -and $session -eq 1) { Refuse-Wait "the work folder of this project is in use (task $holder); the run starts when it is free" }
+    if ($holder) { Refuse-Wait "the work folder $session of this project, where the session of this task runs, is in use (task $holder); the run starts when it is free" }
   } else {
     $number = Pick-Folder $holders $count
     if ($number -eq 0 -and $Use -eq 'merge') {
@@ -819,16 +836,16 @@ function Enter-WorkFolder([string]$Use, $Worker) {
     }
     if ($number -eq 0) {
       $what = if ($Use -eq 'merge') { 'merge' } else { 'run' }
-      if ($count -eq 1) { Refuse "the work folder of this project is in use (task $(Record-Holder 1)); the $what starts when it is free" }
+      if ($count -eq 1) { Refuse-Wait "the work folder of this project is in use (task $(Record-Holder 1)); the $what starts when it is free" }
       $names = @($holders | Where-Object { $_.N -le $count -and $_.Holder } | ForEach-Object { $_.Holder } | Select-Object -Unique)
-      Refuse "all $count work folders of this project are in use (tasks $($names -join ', ')); the $what starts when one is free"
+      Refuse-Wait "all $count work folders of this project are in use (tasks $($names -join ', ')); the $what starts when one is free"
     }
   }
   if ($Use -eq 'work') {
     foreach ($entry in $holders) {
       if (-not $entry.Holder -or $entry.Holder -eq $Id) { continue }
       $same = @(Same-Files $entry.Holder)
-      if ($same.Count -gt 0) { Refuse "the task $($entry.Holder) works on the same files ($($same -join ', ')); this work run starts when it has ended" }
+      if ($same.Count -gt 0) { Refuse-Wait "the task $($entry.Holder) works on the same files ($($same -join ', ')); this work run starts when it has ended" }
     }
   }
   $script:FolderNo = $number
@@ -994,7 +1011,7 @@ function Enter-TaskBranch {
   $info = Ensure-BranchFile
   $current = Current-Branch
   if ($current -eq $info.branch) { return '' }
-  if ($current.StartsWith('task/')) { Refuse "the checkout is on $current, the branch of another task; Dispatch switches back to the base when that work run has ended" }
+  if ($current.StartsWith('task/')) { Refuse-Wait "the checkout is on $current, the branch of another task; Dispatch switches back to the base when that work run has ended" }
   # Dispatch holds the merge lock while it switches back to the base and copies the task files
   # (ticket merge-issue), for seconds: the switch waits for it, then reads the branch again.
   Wait-MergeLock
@@ -1003,7 +1020,7 @@ function Enter-TaskBranch {
   if (Merge-Open $Project) { Refuse 'the checkout has an unfinished merge; finish it or run git merge --abort first' }
   $current = Current-Branch
   if ($current -eq $info.branch) { return '' }
-  if ($current.StartsWith('task/')) { Refuse "the checkout is on $current, the branch of another task; Dispatch switches back to the base when that work run has ended" }
+  if ($current.StartsWith('task/')) { Refuse-Wait "the checkout is on $current, the branch of another task; Dispatch switches back to the base when that work run has ended" }
   $tip = Ref-Hash $Project "refs/heads/$($info.branch)"
   $exists = [bool]$tip
   $kept = @()
@@ -2010,7 +2027,12 @@ switch ($Verb) {
     $worker = Resume-Target $run
     # A reply of the work run brings a new report: the pick of the old one goes (Pick the checks after the work run).
     if ($run -eq 'work' -and (Option-On 'pickChecks')) { Clear-Picks }
+    # A work run that waits for a folder, the files or a branch keeps the reply (Refuse-Wait); a reply
+    # that went out leaves no kept copy.
+    if ($run -eq 'work') { $script:KeepReply = $text }
     Resume-Run $run $worker $text '' ''
+    $keptFile = Join-Path $Reports "$Id.reply"
+    if (Test-Path -LiteralPath $keptFile) { Remove-Item -LiteralPath $keptFile -Force }
   }
   'status' {
     $workers = Get-Workers
