@@ -116,3 +116,17 @@ The code is small, but the hold must be sent to the TV in a way that makes real 
    - Done when: A short arrow press skips the step from the settings. A 6 s hold skips clearly faster at its end than at its start. On a converted video the stream restarts once after the release, not during the hold. Releasing plays from the slider spot.
    - Do not change: The skip lengths in the settings. The Android files. The FF/RW media keys.
    - Context: Use the same speed rule and the same hold bar as the Android plan of ticket holding-the-right-or-left-button-skips and its user decisions. Both platforms use `renderer/js/player.js` (`onKey`, `seekBy`, `seekTo`, `updateUi`); `webos/src/tvnav.js` handles the arrows only when the controls show. Web HLS `seekTo` restarts the stream at each call, so a hold must keep a target and seek once after the release (keyup, or a short wait without repeats). `updateUi` must show the target during a hold. Test Windows with Electron and CDP `Input.dispatchKeyEvent` (`autoRepeat: true`); test the webOS build over `http://127.0.0.1` as `.claude/memory.md` says.
+
+## User decisions
+
+The user took these decisions in Dispatch on 2026-11-24 20:35. Each replaces the Default, HOLD and Other options of the decision with the same number.
+
+1. How fast should a held button get?: The step doubles every 2 seconds of holding, up to 8 times the normal step
+2. With the controls hidden, what do you see while you hold?: A thin bar with the time at the bottom; it goes away 2 seconds after you let go
+3. Should holding also speed up when the time bar of the controls has the focus?: Yes, same rule, starting from its 10-second step
+
+## Checks chosen
+
+The user chose these checks in Dispatch on 2026-11-24 19:35 UTC. The work run runs each checked one with the command as written here, and names that exact command in Verification.
+
+- [x] android/gradle tests — `gradle -p android test`
