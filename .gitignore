@@ -17,3 +17,5 @@ webos/node_modules/
 !.claude/agents-override.md
 !.claude/triage.md
 !.claude/settings.json
+# Dispatch: the task files live on the branch dispatch/tasks, Dispatch commits them there
+.dispatch/
