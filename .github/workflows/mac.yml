@@ -1,0 +1,93 @@
+# Builds the macOS dmg (Apple chip) on a GitHub Mac runner and adds it to the release.
+# Runs by itself when a release is published; "Run workflow" builds it again for a tag.
+name: mac
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, for example v0.2.14
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Checkout the release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Check the version against the tag
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "package.json version $VERSION does not match tag $TAG"
+            exit 1
+          fi
+
+      - name: Build the dmg
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist:mac
+
+      - name: Start test
+        run: |
+          DMG="dist/BufferZone-$VERSION-mac.dmg"
+          test -f "$DMG"
+          MOUNT=$(mktemp -d)
+          hdiutil attach "$DMG" -nobrowse -readonly -mountpoint "$MOUNT"
+          APPDIR=$(mktemp -d)
+          cp -R "$MOUNT/Buffer Zone.app" "$APPDIR/"
+          for i in 1 2 3 4 5; do
+            hdiutil detach "$MOUNT" && break
+            echo "detach failed, retry $i"
+            sleep 3
+          done
+          APP="$APPDIR/Buffer Zone.app"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          LOG="$HOME/Library/Application Support/Buffer Zone/buffer-zone.log"
+          rm -f "$LOG"
+          "$APP/Contents/MacOS/Buffer Zone" > "$RUNNER_TEMP/app-out.txt" 2>&1 &
+          PID=$!
+          OK=0
+          for i in $(seq 1 30); do
+            if [ -f "$LOG" ] && grep -q "start $VERSION" "$LOG"; then
+              OK=1
+              break
+            fi
+            sleep 1
+          done
+          echo "--- buffer-zone.log ---"
+          cat "$LOG" || true
+          echo "--- app output ---"
+          cat "$RUNNER_TEMP/app-out.txt" || true
+          kill "$PID" 2>/dev/null || true
+          if [ "$OK" != "1" ]; then
+            echo "The app did not log 'start $VERSION' within 30 s"
+            exit 1
+          fi
+          echo "start test passed: start $VERSION"
+
+      - name: Upload the dmg to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "dist/BufferZone-$VERSION-mac.dmg" --clobber

@@ -9,6 +9,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis portable --publish never",
+    "dist:mac": "electron-builder --mac dmg --arm64 --publish never",
     "build:all": "node scripts/build-all.js"
   },
   "build": {
@@ -40,6 +41,20 @@
       ],
       "icon": "build/icon.png"
     },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon-512.png",
+      "category": "public.app-category.entertainment",
+      "identity": "-",
+      "hardenedRuntime": false
+    },
     "portable": {
       "artifactName": "BufferZone-${version}-portable.exe"
     },
@@ -52,6 +67,9 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Buffer Zone",
       "license": "LICENSE"
+    },
+    "dmg": {
+      "artifactName": "BufferZone-${version}-mac.${ext}"
     },
     "publish": [
       {

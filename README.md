@@ -1,6 +1,6 @@
 # Buffer Zone
 
-A clean player for a friend's Plex server: Windows, Android TV and LG webOS TVs.
+A clean player for a friend's Plex server: Windows, Mac, Android TV and LG webOS TVs.
 
 *Not affiliated with or endorsed by Plex Inc.*
 
@@ -10,8 +10,22 @@ Get the newest build from [Releases](https://github.com/dkrb56/bufferzone/releas
 
 - `BufferZone-<version>-setup.exe` — Windows installer, with Start menu and desktop shortcuts and an uninstaller. It updates itself from Settings → Account.
 - `BufferZone-<version>-portable.exe` — Windows, no installation.
+- `BufferZone-<version>-mac.dmg` — Mac with an Apple chip (M1 or newer, 2020+), macOS 12 or newer. It does not update itself: Settings → Account shows a **Download** button that opens the release page. See [Mac](#mac).
 - `BufferZone-tv-<version>.apk` — Android TV and Google TV.
 - `com.dkrb56.bufferzone_<version>_all.ipk` — LG webOS TV 5 or newer (2020+). See [webos/INSTALL.md](webos/INSTALL.md).
+
+## Mac
+
+1. Download `BufferZone-<version>-mac.dmg` and open it.
+2. Drag **Buffer Zone** to the **Applications** folder.
+3. Open Buffer Zone from Applications. The app is not signed by Apple, so macOS shows a warning. Click **Done**.
+4. Open **System Settings → Privacy & Security**.
+5. Scroll down. Next to "Buffer Zone was blocked", click **Open Anyway**.
+6. Confirm with **Open Anyway** and your Mac password. After this, the app opens normally.
+
+Alternative: open Terminal and run `xattr -dr com.apple.quarantine "/Applications/Buffer Zone.app"`, then open the app.
+
+For a new version, download the new dmg and drag the app to Applications again (replace the old one). Then do steps 3 to 6 again.
 
 ## Start
 
@@ -94,6 +108,7 @@ The `webos/` folder builds the shared app (`renderer/`) into a webOS package wit
 
 - Settings and token: `%APPDATA%\Buffer Zone\` (token is encrypted with Windows DPAPI).
 - Log for troubleshooting: `%APPDATA%\Buffer Zone\buffer-zone.log`. Tokens are masked.
+- Mac: settings, token and log are in `~/Library/Application Support/Buffer Zone/` (the token is encrypted with the macOS Keychain).
 
 ## License
 
