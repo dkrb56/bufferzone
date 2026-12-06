@@ -37,6 +37,8 @@
   const probe = document.createElement('video');
   const canAudio = { ac3: 'audio/mp4; codecs="ac-3"', eac3: 'audio/mp4; codecs="ec-3"', dts: 'audio/mp4; codecs="dtsc"', dca: 'audio/mp4; codecs="dtsc"' };
   for (const [codec, type] of Object.entries(canAudio)) if (probe.canPlayType(type)) DIRECT_AUDIO.push(codec);
+  // Sound that the desktop app converts itself (local-audio.js), so the server sends only the original file.
+  const LOCAL_AUDIO = ['eac3'];
 
   function canDecodeVideo(stream) {
     const c = String(stream?.codec || '').toLowerCase();
@@ -274,7 +276,7 @@
       if (alt >= 0) {
         if (this.quality === 'direct' && !this.forceHls) {
           this.switchVersion(0);
-          if (this.canDirectPlay() === true) reason = 'direct play'; else want = alt;
+          if (this.canDirectPlay() === true || this.canLocalAudio()) reason = 'direct play'; else want = alt;
         } else want = alt;
       }
       this.switchVersion(want);
@@ -334,6 +336,18 @@
       return true;
     }
 
+    // Direct Play with the sound converted on this computer (desktop only): the video must be playable here,
+    // the sound one that Chromium cannot decode, and the subtitles none or an external text file.
+    canLocalAudio() {
+      if (!sofa.localAudio || this.tile) return false;
+      if (sofa.tv && (this.settings.audioBoost || 100) > 100) return false;
+      if (!canDecodeVideo(this.videoStream)) return false;
+      const audio = this.audio;
+      if (!audio || !LOCAL_AUDIO.includes(String(audio.codec).toLowerCase())) return false;
+      const sub = this.sub;
+      return !sub || !!(sub.key && Subtitles.isTextSub(sub));
+    }
+
     // Embedded text subtitle that LG's player can draw (a TV, not a Multi-view tile, and it worked before).
     canNativeSub(s) {
       return NATIVE_SUBS && !this.tile && !this.noNativeSubs && !!s && !s.key && Subtitles.isTextSub(s);
@@ -353,6 +367,7 @@
 
       const q = this.quality;
       const direct = q === 'direct' && !this.forceHls ? this.canDirectPlay() : 'quality setting';
+      const local = direct !== true && q === 'direct' && !this.forceHls && this.canLocalAudio();
       const sub = this.sub;
 
       if (direct === true) {
@@ -364,6 +379,18 @@
         this.watchdog = setTimeout(() => {
           if (this.mode === 'direct' && this.video.readyState < 2) this.fallbackToHls('direct play timed out');
         }, 20000);
+      } else if (local) {
+        this.mode = 'local';
+        this.subMode = 'none';
+        try {
+          await this.startLocal(startAt);
+        } catch (e) {
+          return this.fallbackToHls(`local audio failed: ${e?.message || e}`, paused);
+        }
+        this.watchdog = setTimeout(() => {
+          if (this.mode === 'local' && this.video.readyState < 2) this.fallbackToHls('local audio timed out');
+        }, 20000);
+        sofa.log('local audio', { reason: direct, codec: this.audio?.codec, quality: q });
       } else {
         this.mode = 'hls';
         let subMode = 'none';
@@ -374,7 +401,7 @@
       }
 
       if (sub && sub.key && Subtitles.isTextSub(sub)) this.loadExternalSub(sub);
-      this.statusEl.replaceChildren(this.mode === 'direct' ? pill('Direct Play', 'ok') : pill('Converted'));
+      this.statusEl.replaceChildren(this.mode === 'direct' ? pill('Direct Play', 'ok') : this.mode === 'local' ? pill('Direct Play · sound converted here', 'ok') : pill('Converted'));
       // Multi-view tiles stay unmuted at volume 0: Chromium pauses muted media in a hidden window.
       this.video.volume = this.tile ? (this.tileVolume ?? 0) : (this.settings.volume ?? 1);
       this.volume.value = this.video.volume;
@@ -456,6 +483,20 @@
       hls.attachMedia(this.video);
 
       if (subMode === 'auto') this.loadSidecarSub(params);
+    }
+
+    // Direct Play with the sound converted here: the main process reads the original file from the server,
+    // copies the video, converts the sound to AAC and serves the result on 127.0.0.1. Media time stays absolute.
+    async startLocal(t) {
+      this.offset = Math.floor(t);
+      const r = await sofa.localStart({
+        url: this.plex.url(this.part.key, { 'X-Plex-Token': this.plex.server.token }),
+        offset: this.offset,
+        audioIndex: this.audio?.index,
+        channels: this.audio?.channels
+      });
+      this.localId = r.id;
+      this.video.src = r.url;
     }
 
     // Embedded text subtitles: ask the transcoder for them as a separate file.
@@ -551,6 +592,7 @@
       const err = this.video.error;
       if (!err || !this.meta) return;
       if (this.mode === 'direct') return this.fallbackToHls(`direct play error ${err.code}`);
+      if (this.mode === 'local') return this.fallbackToHls(`local audio error ${err.code}${err.message ? `: ${err.message}` : ''}`);
       const text = `video error ${err.code}${err.message ? `: ${err.message}` : ''}`;
       // The TV player gives no HTTP code; the 404 below only selects the restart, so the stats keep the video error.
       if (this.nativeHls) { this.onHlsError({ type: 'networkError', details: `video error ${err.code}`, fatal: true, response: { code: 404 } }); return this.stats.error(text); }
@@ -558,13 +600,13 @@
       if (!this.hls) this.fail(new Error(`Video error ${err.code}: ${err.message || ''}`));
     }
 
-    fallbackToHls(reason) {
+    fallbackToHls(reason, paused) {
       sofa.log('fallback to hls:', reason);
       this.stats.error(`fallback to converted: ${reason}`);
       toast('This file cannot play directly. Switching to a converted stream.');
-      const t = this.video.currentTime || 0;
+      const t = this.time();
       this.forceHls = true;
-      this.load(t);
+      this.load(t, { paused });
     }
 
     fail(err) {
@@ -624,6 +666,10 @@
         this.nativeHls = false;
         this.stopTranscode();
       }
+      if (this.localId) {
+        sofa.localStop(this.localId);
+        this.localId = null;
+      }
       this.liveCueCount = 0;
       this.video.removeAttribute('src');
       this.video.load();
@@ -673,8 +719,8 @@
     }
 
     // ---------- time & seeking ----------
-    // Media time is absolute in both modes; before an HLS stream starts, report its start offset.
-    time() { return this.video.currentTime || (this.mode === 'hls' ? this.offset : 0); }
+    // Media time is absolute in all modes; before an HLS or local stream starts, report its start offset.
+    time() { return this.video.currentTime || (this.mode === 'hls' || this.mode === 'local' ? this.offset : 0); }
 
     posFromEvent(e) {
       const r = this.seek.getBoundingClientRect();
@@ -705,7 +751,7 @@
       this.holdTimer = setTimeout(() => this.endHold(), 1000);
       if (!step) return;
       const t = Math.max(0, Math.min(this.duration - 1, (this.holdTarget ?? this.time()) + dir * step));
-      if (this.mode === 'hls') this.holdTarget = t; else this.seekTo(t);
+      if (this.mode === 'hls' || this.mode === 'local') this.holdTarget = t; else this.seekTo(t);
       // A TV keeps the controls hidden while seeking; the slim bar shows where a hold is.
       if (repeat && sofa.tv && !this.root.classList.contains('show-ui')) {
         this.holdBar.classList.add('on');
@@ -733,16 +779,17 @@
       t = Math.max(0, Math.min(this.duration - 1, t));
       if (this.mode === 'direct') { this.video.currentTime = t; return; }
       const b = this.video.buffered;
-      for (let i = 0; !restart && i < b.length; i++) {
+      // A local stream has no byte ranges, so Chromium seeks only to its start: each seek starts a new converter.
+      for (let i = 0; !restart && this.mode !== 'local' && i < b.length; i++) {
         if (t >= b.start(i) && t <= b.end(i)) { this.video.currentTime = t; return; }
       }
-      // Outside the buffer: restart the transcode at the new position.
+      // Outside the buffer: restart the transcode (or the local converter) at the new position.
       // A paused video stays paused; read it first, because destroyStream() resets `paused` to true.
       const paused = this.video.paused;
       this.spinner.classList.add('on');
       if (!restart) this.stats.expectWait();
       this.destroyStream();
-      this.startHls(t, this.subMode).then(() => { if (!paused) this.video.play().catch(() => {}); }).catch(e => this.fail(e));
+      (this.mode === 'local' ? this.startLocal(t) : this.startHls(t, this.subMode)).then(() => { if (!paused) this.video.play().catch(() => {}); }).catch(e => this.fail(e));
     }
 
     togglePlay() {
@@ -1056,7 +1103,7 @@
         this.playBtn.replaceChildren(icon(this.video.paused ? 'play' : 'pause', { size: 20 }));
         this.muteBtn.replaceChildren(icon(this.video.muted || this.video.volume === 0 ? 'volume-x' : 'volume-2', { size: 20 }));
         // A Direct Play preference that fell back to a converted stream plays at original quality.
-        const label = this.mode === 'direct' ? 'Direct Play' : this.quality === 'direct' ? 'Original' : QUALITY.find(q => q.id === this.quality)?.short;
+        const label = this.mode === 'direct' || this.mode === 'local' ? 'Direct Play' : this.quality === 'direct' ? 'Original' : QUALITY.find(q => q.id === this.quality)?.short;
         this.qualBtn.replaceChildren(icon('gauge', { size: 16 }), label || 'Quality');
       }
       this.timeEl.textContent = `${fmtTime(t)} / ${fmtTime(d)}`;

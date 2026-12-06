@@ -10,7 +10,8 @@
     "start": "electron .",
     "dist": "electron-builder --win nsis portable --publish never",
     "dist:mac": "electron-builder --mac dmg --arm64 --publish never",
-    "build:all": "node scripts/build-all.js"
+    "build:all": "node scripts/build-all.js",
+    "ffmpeg": "node scripts/get-ffmpeg.js"
   },
   "build": {
     "appId": "com.dkrb56.bufferzone",
@@ -28,6 +29,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "local-audio.js",
       "renderer/**/*",
       "build/icon.png"
     ],
@@ -39,7 +41,17 @@
         "nsis",
         "portable"
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.png",
+      "extraResources": [
+        {
+          "from": "vendor/ffmpeg/win32-x64",
+          "to": "ffmpeg",
+          "filter": [
+            "ffmpeg.exe",
+            "LICENSE.txt"
+          ]
+        }
+      ]
     },
     "mac": {
       "target": [

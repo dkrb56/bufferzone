@@ -1,6 +1,7 @@
 node_modules/
 *.log
 dist/
+vendor/
 android/.gradle/
 android/.kotlin/
 android/build/
