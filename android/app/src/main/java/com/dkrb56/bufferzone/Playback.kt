@@ -68,7 +68,9 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
 
     var meta by mutableStateOf<Item?>(null); private set
     var part: Part? = null; private set
-    var media: Media? = null; private set
+    var media by mutableStateOf<Media?>(null); private set
+    private var versionIndex = 0
+    private var versionNote = false
     val audioStreams get() = part?.streams?.filter { it.streamType == 2 }.orEmpty()
     val subStreams get() = part?.streams?.filter { it.streamType == 3 }.orEmpty()
     var audioId by mutableStateOf<Long?>(null); private set
@@ -136,6 +138,8 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
                 meta = m
                 media = m.media.firstOrNull()
                 part = media?.parts?.firstOrNull() ?: throw PlexException("This title has no playable file.")
+                versionIndex = 0
+                versionNote = !tile
                 duration = (if (m.duration > 0) m.duration else 0L) / 1000.0
                 markers = m.markers
                 playbackId = UUID.randomUUID().toString()
@@ -178,6 +182,53 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     val audio get() = audioStreams.firstOrNull { it.id == audioId }
     val sub get() = subStreams.firstOrNull { it.id == subId }
 
+    // ---------- version (an entry of Media) ----------
+    /** A version is 4K when Plex says so or its picture is wider or taller than 1080p. */
+    private fun is4k(v: Media?) = v != null && (v.videoResolution?.lowercase() == "4k" || (v.j.int("width") ?: 0) > 1920 || (v.j.int("height") ?: 0) > 1088)
+
+    /** The index of the best version that is not 4K (widest, then highest bitrate); -1 when there is none. */
+    private fun bestNon4k(list: List<Media>): Int = list.indices
+        .filter { !is4k(list[it]) && list[it].parts.isNotEmpty() }
+        .maxWithOrNull(compareBy<Int>({ list[it].j.int("width") ?: 0 }, { list[it].bitrate ?: 0 })) ?: -1
+
+    private fun resLabel(r: String?) = r?.let { if (it.all(Char::isDigit)) "${it}p" else it.uppercase() }
+
+    /** Switches to version [i] and keeps the chosen audio and subtitle (same language) on its tracks. */
+    private fun switchVersion(i: Int) {
+        if (i == versionIndex) return
+        val v = meta?.media?.getOrNull(i) ?: return
+        val np = v.parts.firstOrNull() ?: return
+        val oldAudio = audio; val oldSub = sub
+        media = v; part = np; versionIndex = i
+        val a = oldAudio?.let { o -> audioStreams.firstOrNull { lang(it) == lang(o) && it.codec == o.codec } ?: audioStreams.firstOrNull { lang(it) == lang(o) } }
+        pickTracks()
+        if (a != null) audioId = a.id
+        subId = if (oldSub == null) null else (
+            subStreams.filter { lang(it) == lang(oldSub) && it.forced == oldSub.forced }.sortedByDescending { it.isText }.firstOrNull()
+                ?: bestSub(lang(oldSub), oldSub.forced)
+            )?.id
+    }
+
+    /**
+     * A server may refuse to convert 4K: convert the best version that is not 4K instead.
+     * Direct Play keeps the 4K version when its container plays here; ExoPlayer checks the tracks later (checkTracks).
+     */
+    private fun chooseVersion() {
+        val list = meta?.media.orEmpty()
+        val from = versionIndex
+        val alt = if (is4k(list.firstOrNull())) bestNon4k(list) else -1
+        val directOk = quality == "direct" && !forceHls && (list.firstOrNull()?.container ?: "") in DIRECT_CONTAINERS
+        val want = if (alt < 0 || directOk) 0 else alt
+        switchVersion(want)
+        if (versionIndex == from) return
+        val v = media
+        App.log("version index=$versionIndex resolution=${v?.videoResolution} width=${v?.j?.int("width")} reason=${if (alt < 0) "first version" else if (directOk) "direct play" else "conversion of a 4K version"}")
+        if (versionIndex != 0 && versionNote) {
+            versionNote = false
+            App.show("Playing the ${resLabel(v?.videoResolution) ?: "smaller"} version of this title.")
+        }
+    }
+
     private fun subtitleMime(codec: String) = when (codec) {
         "ass", "ssa" -> MimeTypes.TEXT_SSA
         "vtt", "webvtt" -> MimeTypes.TEXT_VTT
@@ -187,6 +238,7 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     // ---------- load ----------
     /** [playWhenReady] false keeps a paused video paused after a reload. [gen] is from [loadGen]; a newer load stops this one. */
     private suspend fun load(startAt: Double, playWhenReady: Boolean, gen: Int) {
+        chooseVersion()
         val p = part ?: return
         val m = meta ?: return
         tracksChecked = false
@@ -242,7 +294,7 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     private fun hlsParams(offset: Double, subtitles: String): Map<String, Any?> {
         val q = QUALITY.firstOrNull { it.id == quality } ?: QUALITY[1]
         val p = mutableMapOf<String, Any?>(
-            "hasMDE" to 1, "path" to "/library/metadata/${meta?.ratingKey}", "mediaIndex" to 0, "partIndex" to 0,
+            "hasMDE" to 1, "path" to "/library/metadata/${meta?.ratingKey}", "mediaIndex" to versionIndex, "partIndex" to 0,
             "protocol" to "hls", "fastSeek" to 1, "copyts" to 1,
             // Video may be copied; audio is converted, because the usual reason for this path is audio the TV cannot play.
             "directPlay" to 0, "directStream" to 1, "directStreamAudio" to 0,

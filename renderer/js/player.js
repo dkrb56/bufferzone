@@ -46,6 +46,22 @@
     return false;
   }
 
+  // A version of a title (an entry of Media) is 4K when Plex says so or its picture is wider or taller than 1080p.
+  function is4k(media) {
+    return String(media?.videoResolution || '').toLowerCase() === '4k' || (media?.width || 0) > 1920 || (media?.height || 0) > 1088;
+  }
+  // The index of the best version that is not 4K (widest, then highest bitrate); -1 when there is none.
+  function bestNon4k(medias) {
+    let best = -1;
+    (medias || []).forEach((m, i) => {
+      if (is4k(m)) return;
+      const b = medias[best];
+      if (best < 0 || (m.width || 0) > (b.width || 0) || ((m.width || 0) === (b.width || 0) && (m.bitrate || 0) > (b.bitrate || 0))) best = i;
+    });
+    return best;
+  }
+  const resLabel = (r) => r && (/^\d+$/.test(r) ? r + 'p' : String(r).toUpperCase());
+
   const uuid = () => crypto.randomUUID();
   const langOf = (s) => String(s?.languageCode || '').toLowerCase();
 
@@ -189,12 +205,8 @@
       try {
         const meta = await this.plex.metadata(item.ratingKey);
         this.meta = meta;
-        this.media = meta.Media[0];
-        this.part = this.media.Part[0];
-        const streams = this.part.Stream || [];
-        this.audioStreams = streams.filter(s => s.streamType === 2);
-        this.subStreams = streams.filter(s => s.streamType === 3);
-        this.videoStream = streams.find(s => s.streamType === 1);
+        this.useVersion(0);
+        this.versionNote = !this.tile;
         this.duration = (meta.duration || this.media.duration || 0) / 1000;
         this.markers = (meta.Marker || []).map(m => ({ type: m.type, start: m.startTimeOffset / 1000, end: m.endTimeOffset / 1000, final: !!m.final }));
         this.playbackId = uuid();
@@ -205,12 +217,6 @@
         this.isEpisode = meta.type === 'episode';
         this.titleEl.textContent = this.isEpisode ? meta.grandparentTitle : meta.title;
         this.subTitleEl.textContent = this.isEpisode ? `${epCode(meta)} · ${meta.title}` : [meta.year, meta.duration && fmtDuration(meta.duration)].filter(Boolean).join(' · ');
-        const m = this.media;
-        this.techEl.textContent = [
-          m.videoResolution && (/^\d+$/.test(m.videoResolution) ? m.videoResolution + 'p' : m.videoResolution.toUpperCase()),
-          String(m.videoCodec || '').toUpperCase(),
-          m.bitrate && `${(m.bitrate / 1000).toFixed(1)} Mbps`
-        ].filter(Boolean).join(' · ');
         this.pickTracks();
         if (this.preset.audioId != null) this.audioId = this.preset.audioId;
         if (this.preset.subId !== undefined) this.subId = this.preset.subId;
@@ -223,6 +229,61 @@
         await this.load(startAt, { paused: false });
       } catch (err) {
         this.fail(err);
+      }
+    }
+
+    // Use version `i` of the title (its file, its tracks and the header line).
+    useVersion(i) {
+      this.versionIndex = i;
+      this.media = this.meta.Media[i];
+      this.part = this.media.Part[0];
+      const streams = this.part.Stream || [];
+      this.audioStreams = streams.filter(s => s.streamType === 2);
+      this.subStreams = streams.filter(s => s.streamType === 3);
+      this.videoStream = streams.find(s => s.streamType === 1);
+      const m = this.media;
+      this.techEl.textContent = [
+        resLabel(m.videoResolution),
+        String(m.videoCodec || '').toUpperCase(),
+        m.bitrate && `${(m.bitrate / 1000).toFixed(1)} Mbps`
+      ].filter(Boolean).join(' · ');
+    }
+
+    // Switch to version `i` and keep the chosen audio and subtitle (same language) on its tracks.
+    switchVersion(i) {
+      if (i === this.versionIndex) return;
+      const oldAudio = this.audio, oldSub = this.sub;
+      this.useVersion(i);
+      const lang = langOf(oldAudio);
+      const audio = oldAudio && (this.audioStreams.find(a => langOf(a) === lang && a.codec === oldAudio.codec) || this.audioStreams.find(a => langOf(a) === lang));
+      this.pickTracks();
+      if (audio) this.audioId = audio.id;
+      if (!oldSub) { this.subId = null; return; }
+      const same = this.subStreams.filter(x => langOf(x) === langOf(oldSub) && !!x.forced === !!oldSub.forced)
+        .sort((a, b) => (Subtitles.isTextSub(b) ? 1 : 0) - (Subtitles.isTextSub(a) ? 1 : 0));
+      this.subId = (same[0] || this.bestSub(langOf(oldSub), !!oldSub.forced))?.id ?? null;
+    }
+
+    // A server may refuse to convert 4K: convert the best version that is not 4K instead.
+    // Direct Play keeps the 4K version when this device can play it.
+    chooseVersion() {
+      const medias = this.meta.Media || [];
+      const from = this.versionIndex;
+      const alt = is4k(medias[0]) ? bestNon4k(medias) : -1;
+      let want = 0, reason = alt < 0 ? 'first version' : 'conversion of a 4K version';
+      if (alt >= 0) {
+        if (this.quality === 'direct' && !this.forceHls) {
+          this.switchVersion(0);
+          if (this.canDirectPlay() === true) reason = 'direct play'; else want = alt;
+        } else want = alt;
+      }
+      this.switchVersion(want);
+      if (want === from) return;
+      const m = this.media;
+      sofa.log('version', { index: want, resolution: m.videoResolution, width: m.width, reason });
+      if (want !== 0 && this.versionNote) {
+        this.versionNote = false;
+        toast(`Playing the ${resLabel(m.videoResolution) || 'smaller'} version of this title.`);
       }
     }
 
@@ -284,6 +345,7 @@
       this.destroyStream();
       this.overlay.clear();
 
+      this.chooseVersion();
       // Tell the server which tracks we want; the transcoder uses this selection.
       try {
         await this.plex.selectStreams(this.part.id, { audioStreamID: this.audioId ?? undefined, subtitleStreamID: this.subId ?? 0 });
@@ -328,7 +390,7 @@
       const p = {
         hasMDE: 1,
         path: `/library/metadata/${this.meta.ratingKey}`,
-        mediaIndex: 0, partIndex: 0,
+        mediaIndex: this.versionIndex || 0, partIndex: 0,
         protocol: 'hls', fastSeek: 1, copyts: 1,
         directPlay: 0, directStream: 1, directStreamAudio: boost > 100 ? 0 : 1,
         offset: Math.floor(offset),
