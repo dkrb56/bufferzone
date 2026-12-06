@@ -288,7 +288,7 @@ fun PlayerScreen(req: PlayRequest) {
 
         pb.error?.let { msg ->
             Column(Modifier.fillMaxSize().background(Color(0xD9000000)), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-                T("Playback failed", 22.sp, FontWeight.SemiBold)
+                T(pb.errorTitle, 22.sp, FontWeight.SemiBold)
                 T(msg, 15.sp, color = C.muted)
                 TvButton("Back", { exit() }, focusRequester = errFr)
             }

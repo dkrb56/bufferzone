@@ -80,6 +80,7 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     var qualityOverride: String? = null
     val quality get() = qualityOverride ?: App.store.quality
     var error by mutableStateOf<String?>(null); private set
+    var errorTitle by mutableStateOf("Playback failed"); private set
     var buffering by mutableStateOf(true); private set
     var playing by mutableStateOf(false); private set
     var position by mutableStateOf(0.0); private set       // seconds, absolute in both modes
@@ -95,6 +96,8 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     private var forceHls = false
     private var tracksChecked = false
     private var restarts = mutableListOf<Long>()
+    // The server owner stopped this stream: nothing restarts it until the next play().
+    private var stopped = false
     // A far HLS skip: the target stays on the slider until its stream loads; each load takes a number, and only the newest one starts.
     private var seekTarget: Double? = null
     private var seekJob: Job? = null
@@ -130,7 +133,7 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     // ---------- start ----------
     fun play(req: PlayRequest) {
         stopInternal()
-        error = null; buffering = true
+        error = null; errorTitle = "Playback failed"; stopped = false; buffering = true
         qualityOverride = req.quality
         scope.launch {
             try {
@@ -267,13 +270,14 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
             val session = UUID.randomUUID().toString()
             transcodeSession = session
             val params = hlsParams(startAt, if (burn) "burn" else "none")
-            runCatching { App.plex.get("/video/:/transcode/universal/decision", params) }
+            val decision = runCatching { App.plex.get("/video/:/transcode/universal/decision", params) }.getOrNull()
             if (gen != loadGen) {
                 // A newer load runs: stop the session that this load made, not the one in the field.
                 if (transcodeSession == session) transcodeSession = null
                 App.scope.launch { App.plex.stopTranscode(session) }
                 return
             }
+            termination(decision)?.let { serverStopped(it, "decision"); return }
             val url = App.plex.url("/video/:/transcode/universal/start.m3u8", params)
             item = MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).setSubtitleConfigurations(subConfigs).build()
         }
@@ -345,13 +349,20 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     }
 
     private fun onError(e: PlaybackException) {
+        if (stopped) return
         App.log("player error ${e.errorCodeName}: ${e.message}")
         if (mode == "direct") { fallbackToHls(e.errorCodeName); return }
-        // HTTP 404: the server ended the session (long pause or network break). Restart at the same spot, at most twice a minute.
+        // HTTP 404: the server ended the session (long pause, network break, or the owner stopped it).
+        // First ask the server with one timeline report; without a stop in its answer, restart at the same spot, at most twice a minute.
         val is404 = (e.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode == 404
         val now = System.currentTimeMillis()
         restarts.removeAll { now - it > 60_000 }
-        if (is404 && restarts.size < 2) { restarts += now; scope.launch { reload(position) }; return }
+        if (is404 && restarts.size < 2) {
+            restarts += now
+            val id = playbackId; val gen = loadGen
+            scope.launch { if (!stoppedByServer() && id == playbackId && gen == loadGen && !stopped) reload(position) }
+            return
+        }
         fail("Stream error: ${e.errorCodeName}")
     }
 
@@ -372,6 +383,23 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     }
 
     fun fail(msg: String) { error = msg; buffering = false; App.log("playback failed: $msg") }
+
+    /** The server owner stopped this stream on purpose: end it, stop the timers and show the server's reason. No restart follows. */
+    private fun serverStopped(t: Termination, from: String) {
+        if (stopped || meta == null) return
+        stopped = true
+        App.log("server stopped the stream ($from): code=${t.code} text=${t.text}")
+        timer?.cancel()
+        seekJob?.cancel(); seekJob = null; seekTarget = null
+        loadGen++
+        player.stop()
+        val s = transcodeSession
+        transcodeSession = null
+        if (s != null) App.scope.launch { App.plex.stopTranscode(s) }
+        errorTitle = "Stopped by the server"
+        error = t.text.ifEmpty { "The server stopped this stream." }
+        buffering = false
+    }
 
     // ---------- controls ----------
     fun togglePlay() { if (player.isPlaying) player.pause() else player.play() }
@@ -466,8 +494,23 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
     fun report(state: String) {
         val m = meta ?: return
         val t = position; val d = duration
-        scope.launch { App.plex.timeline(m.ratingKey, state, (t * 1000).toLong(), (d * 1000).toLong(), playbackId) }
+        val id = playbackId
+        scope.launch {
+            val stop = App.plex.timeline(m.ratingKey, state, (t * 1000).toLong(), (d * 1000).toLong(), id)
+            // The answer to the exit report would show a stop screen on the next screen.
+            if (stop != null && state != "stopped" && id == playbackId && meta != null) serverStopped(stop, "timeline")
+        }
         if (!scrobbled && d > 0 && t / d > 0.9) { scrobbled = true; scope.launch { runCatching { App.plex.scrobble(m.ratingKey) } } }
+    }
+
+    /** One timeline report after a 404; true when its answer had the server's stop (the stop screen then shows). */
+    private suspend fun stoppedByServer(): Boolean {
+        val m = meta ?: return false
+        val id = playbackId
+        val stop = App.plex.timeline(m.ratingKey, if (player.playWhenReady) "playing" else "paused", (position * 1000).toLong(), (duration * 1000).toLong(), id, timeoutMs = 5000)
+        if (stop == null || id != playbackId || meta == null) return false
+        serverStopped(stop, "404")
+        return true
     }
 
     fun markWatched() {

@@ -194,6 +194,8 @@
         document.body.classList.add('playing');
       }
       this.errorBox.classList.remove('on');
+      this.stopped = false;
+      this.stopCheck = false;
       this.spinner.classList.add('on');
       this.nextCard.classList.remove('on');
       this.skipBtn.classList.remove('on');
@@ -397,6 +399,7 @@
         if (sub && !(sub.key && Subtitles.isTextSub(sub))) subMode = Subtitles.isTextSub(sub) && !this.burnSubs ? 'auto' : 'burn';
         this.subMode = subMode;
         await this.startHls(startAt, subMode);
+        if (this.stopped) return;
         sofa.log('hls', { reason: direct, quality: q, subMode });
       }
 
@@ -449,6 +452,8 @@
       } catch (e) {
         sofa.log('decision failed', String(e));
       }
+      const stop = this.plex.termination(decision);
+      if (stop) return this.serverStopped(stop, 'decision');
       // Embedded text subtitles come as a separate file only when Plex chooses "sidecar".
       // With any other delivery that request never answers, so burn them into the video at once instead of waiting.
       if (subMode === 'auto' && this.decisionSub && this.decisionSub.location !== 'sidecar') {
@@ -547,21 +552,31 @@
       const code = data.response?.code;
       this.stats.error([data.details, code && `HTTP ${code}`, data.frag?.sn != null && `segment #${data.frag.sn}`, data.fatal && 'fatal'].filter(Boolean).join(' · '), code);
       if (!data.fatal) return;
+      if (this.stopped) return;
       if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !this.hlsRecovered) {
         this.hlsRecovered = true;
         this.hls.recoverMediaError();
         return;
       }
-      // A 404 means the server ended the session (e.g. a long pause or a network break).
-      // Start a new session at the same position; at most twice per minute, so a real error still shows.
+      // A 404 means the server ended the session (e.g. a long pause or a network break, or the owner stopped it).
+      // First ask the server with one timeline report: when its answer has a stop, show it and do not restart.
+      // Else start a new session at the same position; at most twice per minute, so a real error still shows.
       if (data.response?.code === 404 && data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        if (this.stopCheck) return;
         const now = Date.now();
         this.restarts = (this.restarts || []).filter(t => now - t < 60000);
         if (this.restarts.length < 2) {
           this.restarts.push(now);
-          this.stats.restart();
-          sofa.log('hls session gone, restarting at', Math.round(this.time()));
-          return this.seekTo(this.time() + 0.01, { restart: true });
+          const id = this.playbackId, session = this.transcodeSession;
+          this.stopCheck = true;
+          Promise.resolve(this.report(this.video.paused ? 'paused' : 'playing', { timeout: 5000, from: '404' })).then((stop) => {
+            this.stopCheck = false;
+            if (stop || this.stopped || !this.meta || id !== this.playbackId || session !== this.transcodeSession) return;
+            this.stats.restart();
+            sofa.log('hls session gone, restarting at', Math.round(this.time()));
+            this.seekTo(this.time() + 0.01, { restart: true });
+          });
+          return;
         }
       }
       // A segment the transcoder sent without media ("Found no media") stays broken in this session.
@@ -609,16 +624,30 @@
       this.load(t, { paused });
     }
 
-    fail(err) {
+    fail(err, title = 'Playback failed') {
       sofa.log('player error', String(err?.message || err));
       this.stats.error(`playback failed: ${err?.message || err}`);
       this.spinner.classList.remove('on');
       this.errorBox.replaceChildren(
-        h('div.err-title', 'Playback failed'),
+        h('div.err-title', title),
         h('div.err-msg', err?.message || String(err)),
         h('button.btn', { onclick: () => this.exit() }, 'Back')
       );
       this.errorBox.classList.add('on');
+    }
+
+    // The server owner stopped this stream on purpose: end it, stop the timers and show the server's reason.
+    // No restart follows; the next video starts clean (play() resets `stopped`).
+    serverStopped(stop, from) {
+      if (this.stopped || !this.meta) return;
+      this.stopped = true;
+      const text = stop.text || 'The server stopped this stream.';
+      sofa.log('server stopped the stream', { from, code: stop.code, text: stop.text });
+      this.stats.error(`server stopped: ${text}`);
+      clearInterval(this.timer);
+      this.timer = null;
+      this.destroyStream();
+      this.fail(new Error(text), 'Stopped by the server');
     }
 
     // LG's id for the media pipeline that plays our <video> (needed for luna://com.webos.media calls).
@@ -811,14 +840,24 @@
       }, 10000);
     }
 
-    report(state) {
+    // Resolves with the server's stop when the answer has one (then the stop screen shows), else null.
+    report(state, { timeout, from = 'timeline' } = {}) {
       if (!this.meta || !this.plex.server) return;
       const t = this.time();
-      this.plex.timeline({ ratingKey: this.meta.ratingKey, state, time: t * 1000, duration: this.duration * 1000, sessionId: this.playbackId });
+      const id = this.playbackId;
+      const req = this.plex.timeline({ ratingKey: this.meta.ratingKey, state, time: t * 1000, duration: this.duration * 1000, sessionId: this.playbackId, timeout });
       if (!this.scrobbled && this.duration && t / this.duration > 0.9) {
         this.scrobbled = true;
         this.plex.scrobble(this.meta.ratingKey).catch(() => {});
       }
+      // The answer to the exit report would show a stop screen on the next screen.
+      if (state === 'stopped') return req;
+      return Promise.resolve(req).then((r) => {
+        const stop = this.plex.termination(r?.body?.MediaContainer);
+        if (!stop || !this.meta || id !== this.playbackId) return null;
+        this.serverStopped(stop, from);
+        return stop;
+      }, () => null);
     }
 
     // ---------- markers, skip, next ----------

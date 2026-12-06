@@ -30,6 +30,18 @@ import kotlin.coroutines.resume
 
 class PlexException(message: String, val status: Int = 0) : Exception(message)
 
+/** The server owner stopped the stream on purpose: Plex's stop code and the owner's text ("" when none). */
+class Termination(val code: Int?, val text: String)
+
+/** The stop of a stream from a MediaContainer of a timeline or decision answer, else null. */
+fun termination(mc: JSONObject?): Termination? {
+    if (mc == null) return null
+    val text = mc.str("terminationText") ?: ""
+    val code = mc.int("terminationCode")
+    if (code == null && text.isEmpty()) return null
+    return Termination(code, text)
+}
+
 // ---------- JSON helpers ----------
 fun JSONObject.str(k: String): String? = if (has(k) && !isNull(k)) optString(k) else null
 fun JSONObject.int(k: String): Int? = if (has(k) && !isNull(k)) opt(k).let { (it as? Number)?.toInt() ?: it.toString().toIntOrNull() } else null
@@ -355,13 +367,19 @@ class Plex(val clientId: String) {
     // Watch state
     suspend fun scrobble(rk: String) = get("/:/scrobble", mapOf("identifier" to "com.plexapp.plugins.library", "key" to rk))
     suspend fun unscrobble(rk: String) = get("/:/unscrobble", mapOf("identifier" to "com.plexapp.plugins.library", "key" to rk))
-    suspend fun timeline(rk: String, state: String, timeMs: Long, durationMs: Long, sessionId: String) {
+    /** Returns the server's stop of the stream when the answer has one, else null (also on an error or a timeout). */
+    suspend fun timeline(rk: String, state: String, timeMs: Long, durationMs: Long, sessionId: String, timeoutMs: Long? = null): Termination? {
         val u = url("/:/timeline", mapOf("ratingKey" to rk, "key" to "/library/metadata/$rk", "state" to state, "time" to timeMs, "duration" to durationMs, "hasMDE" to 1))
-        withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.IO) {
             val b = Request.Builder().url(u)
             clientHeaders().forEach { (k, v) -> b.header(k, v) }
             b.header("X-Plex-Token", server?.token ?: "").header("X-Plex-Session-Identifier", sessionId)
-            runCatching { http.newCall(b.build()).execute().close() }
+            val client = if (timeoutMs != null) http.newBuilder().callTimeout(timeoutMs, TimeUnit.MILLISECONDS).build() else http
+            runCatching {
+                client.newCall(b.build()).execute().use { r ->
+                    termination((JSONTokener(r.body?.string() ?: "").nextValue() as? JSONObject)?.optJSONObject("MediaContainer"))
+                }
+            }.getOrNull()
         }
     }
     suspend fun selectStreams(partId: Long, audioId: Long?, subtitleId: Long?) =
