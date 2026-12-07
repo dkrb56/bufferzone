@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win nsis portable --publish never",
-    "dist:mac": "electron-builder --mac dmg --arm64 --publish never",
+    "dist:mac": "bash scripts/build-ffmpeg-mac.sh && electron-builder --mac dmg --arm64 --publish never",
     "build:all": "node scripts/build-all.js",
     "ffmpeg": "node scripts/get-ffmpeg.js"
   },
@@ -65,7 +65,18 @@
       "icon": "build/icon-512.png",
       "category": "public.app-category.entertainment",
       "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": false,
+      "extraResources": [
+        {
+          "from": "vendor/ffmpeg/darwin-arm64",
+          "to": "ffmpeg",
+          "filter": [
+            "ffmpeg",
+            "LICENSE.txt",
+            "SOURCE.txt"
+          ]
+        }
+      ]
     },
     "portable": {
       "artifactName": "BufferZone-${version}-portable.exe"
