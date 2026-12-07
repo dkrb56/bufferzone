@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C as MC
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -17,8 +18,11 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import kotlinx.coroutines.CoroutineScope
@@ -58,7 +62,9 @@ private const val SEEK_WAIT_MS = 500L
 class Playback(private val ctx: Context, val tile: Boolean = false) {
     private val trackSelector = DefaultTrackSelector(ctx)
     private val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(30000)
-    val player: ExoPlayer = ExoPlayer.Builder(ctx, DefaultRenderersFactory(ctx).setEnableDecoderFallback(true))
+    // EXTENSION_RENDERER_MODE_ON: the FFmpeg audio renderer comes after the TV's own decoder, so it plays only sound the TV cannot.
+    val player: ExoPlayer = ExoPlayer.Builder(ctx, DefaultRenderersFactory(ctx).setEnableDecoderFallback(true)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON))
         .setTrackSelector(trackSelector)
         .setMediaSourceFactory(DefaultMediaSourceFactory(http))
         .build()
@@ -116,7 +122,16 @@ class Playback(private val ctx: Context, val tile: Boolean = false) {
             override fun onPlayerError(e: PlaybackException) = onError(e)
             override fun onTracksChanged(tracks: Tracks) = checkTracks(tracks)
         })
+        // Which sound decoder plays: the TV's own one, or ffmpeg… in the app. With passthrough no decoder line appears.
+        val where = if (tile) " tile" else ""
+        player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioInputFormatChanged(t: AnalyticsListener.EventTime, format: Format, r: DecoderReuseEvaluation?) =
+                App.log("audio input ${format.sampleMimeType} ${format.channelCount}ch$where")
+            override fun onAudioDecoderInitialized(t: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) =
+                App.log("audio decoder $decoderName$where")
+        })
         if (!tile) {
+            App.log("ffmpeg audio available=${FfmpegLibrary.isAvailable()} version=${FfmpegLibrary.getVersion()}")
             val am = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val sid = am.generateAudioSessionId()
             player.setAudioSessionId(sid)
